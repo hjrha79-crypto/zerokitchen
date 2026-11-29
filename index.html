@@ -1384,8 +1384,54 @@ async function _addStore() {
   }
 }
 
+// ── 경기광주점(store 1) 재고 읽기: 기존 로그인 세션 → store-inventory (서버가 매 요청의 사용자와 매장 권한을 확인) ──
+// 로그인 없음·만료·권한 거절·응답 이상이면 재고를 보여 주지 않거나(거절) 확인 안 됨으로 둔다. 공개 키로 대신 읽지 않고, 매장을 바꾸지 않는다.
+const _INV_URL = `${SUPABASE_URL}/functions/v1/store-inventory/web`;
+let _invState = { status: 'none', code: null }, _invOps = [], _invSeq = 0;   // status: none | ok | denied | failed
+const _INV_DENY = ['SIGNED_OUT', 'REAUTH', 'FORBIDDEN', 'USER_CHANGED'];
+const _INV_MSG = { SIGNED_OUT: '경기광주점 재고는 로그인한 뒤 볼 수 있어요', REAUTH: '로그인이 끝났어요. 다시 로그인해 주세요', FORBIDDEN: '이 계정에는 경기광주점 재고 권한이 없어요', USER_CHANGED: '로그인한 사용자가 바뀌었어요. 다시 불러와 주세요', CLOCK: '기기 날짜와 서버 날짜가 달라 재고를 확인하지 못했어요' };
+async function _invRead(sid, q = {}) {
+  const no = code => ({ ok: false, code });
+  const token = await _writerToken(), user = token ? await _writerUser() : null;
+  if (!token || !user) return no('SIGNED_OUT');
+  const u = new URL(_INV_URL); u.searchParams.set('store_id', String(sid));
+  if (q.item_id) u.searchParams.set('item_id', String(q.item_id));
+  if (q.action_id) u.searchParams.set('action_id', q.action_id);
+  let res, b = null;
+  try { res = await _fetchT(u.toString(), { method: 'GET', cache: 'no-store', headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_KEY } }, 15000); b = await res.json(); } catch (e) { return no('UNAVAILABLE'); }
+  if ((await _writerUser()) !== user) return no('USER_CHANGED');   // 응답이 오는 사이 다른 사용자가 됐다: 이 응답은 쓰지 않는다
+  if (res.status === 401) return no('REAUTH');
+  if (res.status === 403) return no('FORBIDDEN');
+  if (res.status !== 200 || !b || b.api_version !== 'inv-v1' || b.code !== 'OK' || b.store_id !== Number(sid) || !Array.isArray(b.items) || !Array.isArray(b.ops)
+    || b.items.some(i => !i || i.store_id !== Number(sid)) || (q.item_id && b.items.some(i => i.item_id !== q.item_id))) return no('UNAVAILABLE');
+  if (b.server_day !== new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)) return no('CLOCK');
+  return { ok: true, items: b.items, ops: b.ops, action: b.action || null };
+}
+function _invApply(r) {
+  if (r.ok) { _items = r.items; _invOps = r.ops; _invState = { status: 'ok', code: null }; return; }
+  _invOps = []; _itemTrust = new Map();
+  if (_INV_DENY.includes(r.code)) { _items = []; _invState = { status: 'denied', code: r.code }; }
+  else _invState = { status: 'failed', code: r.code };   // 앞서 로그인으로 읽은 목록은 남기되 신뢰·부족 판단은 모두 UNKNOWN
+}
+function _invPaint() { try { renderInventory(); _renderOrderNeed(); } catch (_) { /* 화면이 아직 없다 */ } }
+function _invDenied(code) { _invSeq++; _invApply({ ok: false, code }); _invPaint(); }
+function _invNoteHtml() {
+  if (_invState.status === 'ok') return '';
+  const t = _invState.status === 'none' ? '재고를 불러오는 중이에요' : _INV_MSG[_invState.code] || '서버에서 재고를 확인하지 못했어요 — 발주 판단을 하지 않습니다';
+  const login = _invState.status === 'denied' && _invState.code !== 'FORBIDDEN';
+  return `<div class="need-note warn" data-inv-state="${_invState.status}" data-inv-code="${_invState.code || ''}">${t} <button class="need-check-btn" onclick="${login ? '_agentGoLogin()' : 'refreshItems().then(_invPaint)'}">${login ? '로그인' : '다시 확인'}</button></div>`;
+}
 async function refreshItems() {
   const ep = _storeEpoch, sid = SID;
+  if (_todayGateOn()) {
+    const seq = ++_invSeq;
+    const [r, v] = await Promise.all([_invRead(sid), db.from('vendors').select('*').eq('store_id', sid).then(x => x, () => ({}))]);
+    if (_storeChanged(ep) || seq !== _invSeq) return false;   // 늦게 온 응답은 쓰지 않는다
+    _invApply(r);
+    if (v && v.data) _vendors = v.data;
+    if (!r.ok) _invPaint();
+    return r.ok;
+  }
   const [r1, r2] = await Promise.allSettled([
     db.from('items').select('*').eq('store_id', sid).order('item_name'),
     db.from('vendors').select('*').eq('store_id', sid)
@@ -1436,8 +1482,18 @@ async function processRequest(json) {
               errors.push({ name, reason: `재고 단위는 ${item.unit}입니다. ${unit} 수량은 바로 저장할 수 없습니다` });
               continue;
             }
+            if (_todayGateOn() && action !== 'order') {   // 경기광주점: 로그인한 계수만 (다섯 소스는 봉지)
+              if (!_isSauce(item.item_id) && unit.trim() !== String(item.unit || '').trim()) { errors.push({ name, reason: `재고 단위는 ${item.unit || '없음'}입니다 — 아무것도 바꾸지 않았습니다` }); continue; }
+              if (_isSauce(item.item_id) && unit.trim() !== SAUCE_UNIT) { errors.push({ name, reason: '봉지 단위로 말해 주세요 (예: 5봉지) — 아무것도 바꾸지 않았습니다' }); continue; }
+              if (action !== 'stock_check' || json._source !== TRUSTED_STOCK_CHECK) { errors.push({ name, reason: '재고는 [재고 점검]에서 하나씩 세거나, 로그인한 상태에서 한 품목만 "○○ 소스 5봉지"처럼 말해 주세요 — 아무것도 바꾸지 않았습니다' }); continue; }
+              const w = await _sauceCountWrite(item, qty);
+              if (!w.ok) { errors.push({ name, reason: w.msg }); continue; }
+              operationIds.push(w.operation_id);
+              updated.push({ name: item.item_name, quantity: qty, inputQty: qty, unit: _isSauce(item.item_id) ? SAUCE_UNIT : item.unit, action, item_id: item.item_id, qty_before: null });
+              continue;
+            }
             // 단위 변경 경고
-            if (action !== 'order' && unit && item.unit && unit !== item.unit) {
+            if (action !== 'order' && !_isSauce(item.item_id) && unit && item.unit && unit !== item.unit) {
               const msg = `⚠️ ${name}: 단위가 '${item.unit}'에서 '${unit}'(으)로 바뀝니다`;
               if (!json._unitWarnings) json._unitWarnings = [];
               json._unitWarnings.push(msg);
@@ -1512,7 +1568,7 @@ async function processRequest(json) {
               continue;
             }
 
-            const qtyBefore = item.current_qty;
+            const qtyBefore = _sauceUnitStale(item) ? null : item.current_qty;
             let newQty;
             if (action === 'inbound') {
               newQty = item.current_qty + qty;
@@ -1551,6 +1607,7 @@ async function processRequest(json) {
             // 신규 품목 — items에 추가
             const newAction = req.action_type || json.action_type || 'stock_check';
             const initQty = newAction === 'order' ? 0 : qty;
+            if (_todayGateOn()) { errors.push({ name, reason: '경기광주점에 없는 품목이라 만들지 않았습니다 — 아무것도 바꾸지 않았습니다' }); continue; }
 
             const { data: newItem, error } = await db.from('items').insert({
               store_id: SID, item_name: name, unit: unit || '개',
@@ -1611,8 +1668,9 @@ async function processRequest(json) {
         let items = [..._items];
 
         if (filter === 'low_stock') {
-          items = items.filter(it =>
-            Number(it.current_qty) < Number(it.target_qty)
+          if (_todayGateOn()) await _loadInventoryTrust();
+          items = items.filter(it => _todayGateOn() ? _admittedNeedOf(it).state === 'NEEDED'
+            : Number(it.current_qty) < Number(it.target_qty)
           );
         } else if (filter === 'specific' && json.names?.length) {
           items = items.filter(it =>
@@ -1630,7 +1688,7 @@ async function processRequest(json) {
             unit:     it.unit || '',
             target:   Number(it.target_qty)
           })),
-          message: `${items.length}개 항목 반환 (filter: ${filter})`,
+          message: `${items.length}개 항목 반환 (filter: ${filter})${filter === 'low_stock' && _todayGateOn() ? ' · 오늘 세지 않은 품목은 UNKNOWN이라 판단하지 않았어요' : ''}`,
           timestamp: new Date().toISOString()
         };
       }
@@ -1641,8 +1699,10 @@ async function processRequest(json) {
         const criteria = json.criteria || 'below_threshold';
 
         // 발주 필요 품목 추출
+        if (_todayGateOn()) await _loadInventoryTrust();
+        const _unknownN = _todayGateOn() ? _items.filter(it => ['NEEDS_VERIFICATION', 'UNKNOWN'].includes(_admittedNeedOf(it).state)).length : 0;
         const needItems = _items
-          .filter(it => Number(it.current_qty) < Number(it.target_qty))
+          .filter(it => _todayGateOn() ? _admittedNeedOf(it).state === 'NEEDED' : Number(it.current_qty) < Number(it.target_qty))
           .map(it => ({
             name:          it.item_name,
             current_qty:   Number(it.current_qty),
@@ -1659,8 +1719,8 @@ async function processRequest(json) {
             response_type: 'order_suggestion',
             items: [],
             groups: [],
-            text: '발주 필요 품목이 없습니다.',
-            message: '발주 필요 품목 없음',
+            text: _unknownN ? `발주 판단: UNKNOWN — 오늘 세지 않은 품목 ${_unknownN}개는 판단하지 않았습니다.` : '발주 필요 품목이 없습니다.',
+            message: _unknownN ? `오늘 세지 않아 UNKNOWN ${_unknownN}개` : '발주 필요 품목 없음',
             timestamp: new Date().toISOString()
           };
         }
@@ -2998,7 +3058,7 @@ async function parseWithClaude(text) {
 
 // 질문형 입력 → Claude에게 직접 질의
 async function askClaudeQuestion(text) {
-  const itemNames = _items.map(i => `${i.item_name}: ${i.current_qty}${i.unit || '개'}`).slice(0, 50).join(', ') || '없음';
+  const itemNames = _items.map(i => _todayGateOn() && !_itemTrust.get(i.item_id)?.today ? `${i.item_name}: UNKNOWN(오늘 세지 않음)` : `${i.item_name}: ${i.current_qty}${i.unit || '개'}`).slice(0, 50).join(', ') || '없음';
   const systemPrompt = `당신은 식당 재고 관리 도우미입니다. 현재 재고 현황: ${itemNames}
 사용자의 질문에 간결하게 답변하세요. 재고 데이터 기반으로 답변하되, 모르는 것은 모른다고 하세요. 2~3문장 이내로 답변.`;
 
@@ -3532,18 +3592,19 @@ function _renderInvCard(it, qty, tgt, cls, vName) {
   const safeName = it.item_name.replace(/"/g,'&quot;').replace(/'/g,"&#39;");
   // 재고 모름(current_qty null)은 0이 아니다: 빈 칸 + "재고 모름"으로 그린다(value/defaultValue가 "0"이 되면
   // 실제로 센 0을 입력해도 바뀐 것이 없다고 보아 저장되지 않는다).
-  const qtyAttr = _isKnownQty(it.current_qty) ? qty : '';
+  const _blank = _countMode && _sauceUnitStale(it);   // 옛 단위 기록은 새 계수 칸에 미리 채우지 않는다
+  const qtyAttr = _isKnownQty(it.current_qty) && !_blank ? qty : '';
   return `<div class="inv-card ${cls}" id="ic_${it.item_id}">
     <input class="inv-name" type="text" value="${safeName}" data-id="${it.item_id}"
       onfocus="_invEditFocus(this)"
       onblur="_invEditBlur();_saveInvName(${it.item_id}, this)"
       onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}else if(event.key==='Escape'){this.value=this.defaultValue;this.blur();}">
     <div class="inv-qty-wrap">
-      <input class="inv-qty ${cls}" type="number" inputmode="decimal" value="${qtyAttr}" placeholder="${qtyAttr === '' ? '재고 모름' : ''}" data-id="${it.item_id}" min="0" step="0.1"
+      <input class="inv-qty ${cls}" type="number" inputmode="decimal" value="${qtyAttr}" placeholder="${_blank ? '봉지 수' : qtyAttr === '' ? '재고 모름' : ''}" data-id="${it.item_id}" min="0" step="0.1"
         onfocus="_invEditFocus(this)"
         onblur="_invEditBlur();_saveInvQty(${it.item_id}, this)"
         onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}else if(event.key==='Escape'){this.value=this.defaultValue;this.blur();}">
-      <span class="inv-unit">${it.unit||''}</span>
+      <span class="inv-unit">${_blank ? SAUCE_UNIT : (it.unit||'')}</span>
     </div>${_invAuditRetryBtn(it.item_id)}${_countCtl(it)}
     <select class="inv-vendor-sel" onchange="_saveInvVendor(${it.item_id}, this.value)">
       <option value="">거래처</option>${vOpts}
@@ -3638,6 +3699,7 @@ async function _saveInvQty(id, el) {
     return;
   }
   if (_countMode) return _countModeSave(id, el, false); // 재고 점검 중: 바꾼 수량 = 실제로 센 수량
+  if (_todayGateOn()) { restore(); showToast('경기광주점 재고는 [재고 점검 시작]을 누르고 로그인한 상태에서 세어 주세요 — 저장하지 않았습니다', 4000); return; }
   const newQty = parseFloat(el.value);
   if (!Number.isFinite(newQty) || newQty < 0) { restore(); showToast('0 이상의 숫자로 입력해 주세요'); return; }
   if (el.defaultValue !== '' && newQty === Number(el.defaultValue)) { el.value = el.defaultValue; return; }   // "3" → "3.0" (빈 칸=재고 모름은 0이 아니다)
@@ -3706,27 +3768,34 @@ function _renderCountBar() {
   const bar = document.getElementById('invCountBar');
   if (!bar) return;
   const btn = 'padding:6px 10px;border-radius:8px;font-size:13px;font-family:inherit;cursor:pointer';
-  bar.innerHTML = _countMode
+  bar.innerHTML = _todayGateOn() && _invState.status !== 'ok' ? _invNoteHtml() : _countMode
     ? `<span style="font-weight:600;color:var(--accent)">재고 점검 중 — 실제로 센 수량만 입력해 주세요</span>
        <span style="color:var(--muted)">같으면 [그대로 맞음] · 점검 ${_countedIds.size}개</span>
        <button style="${btn};border:1px solid var(--accent);background:var(--accent);color:#fff" onclick="_endCountMode()">재고 점검 완료</button>`
-    : `<span style="color:var(--muted)">수량을 고치면 기록만 수정됩니다</span>
+    : `<span style="color:var(--muted)">${_todayGateOn() ? '점검을 시작하고 로그인한 상태에서 세어 주세요' : '수량을 고치면 기록만 수정됩니다'}</span>
        <button style="${btn};border:1px solid var(--border);background:var(--surface2);color:var(--text)" onclick="_startCountMode()">재고 점검 시작</button>`;
 }
 function _countCtl(it) {
   if (!_countMode) return '';
   const id = it.item_id;
-  const known = it.current_qty !== null && it.current_qty !== undefined && it.current_qty !== '';
+  const known = it.current_qty !== null && it.current_qty !== undefined && it.current_qty !== '' && !_sauceUnitStale(it);   // 옛 단위 기록에는 [그대로 맞음]이 없다
   return `<span class="inv-count-ctl" data-count-iid="${id}" style="display:flex;gap:4px;align-items:center;flex-shrink:0">${
     _countedIds.has(id) ? '<span style="font-size:12px;color:var(--accent)">✓ 점검</span>' : ''}${
     known ? `<button onclick="_countModeSave(${id}, document.querySelector('#ic_${id} .inv-qty'), true)" style="font-size:12px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface2);color:var(--text)">그대로 맞음</button>` : ''}</span>`;
 }
 function _startCountMode() { _countMode = true; _countedIds = new Set(); renderInventory(); }
-function _endCountMode() {
+async function _endCountMode() {
   const n = _countedIds.size;
   _countMode = false; _countedIds = new Set();
   renderInventory();
-  showToast(`재고 점검 완료 — 실제로 센 품목 ${n}개`);
+  if (!_todayGateOn()) { showToast(`재고 점검 완료 — 실제로 센 품목 ${n}개`); return; }
+  // 서버를 다시 읽어 오늘 계수로 확인된 소스만 말한다 (화면 상태로 완료라고 하지 않는다)
+  const ep = _storeEpoch;
+  await refreshItems(); if (_storeChanged(ep)) return;
+  await _loadInventoryTrust(); if (_storeChanged(ep)) return;
+  const left = SAUCE_IDS.filter(i => !_itemTrust.get(i)?.today).map(i => (_items.find(x => x.item_id === i) || {}).item_name || ('#' + i));
+  renderInventory(); _renderOrderNeed();
+  showToast(left.length ? `서버 재조회: 소스 ${SAUCE_IDS.length - left.length}/${SAUCE_IDS.length} 확인 · UNKNOWN: ${left.join(', ')}` : `재고 점검 완료 — 서버 재조회로 소스 ${SAUCE_IDS.length}개 확인`, 5000);
 }
 // 점검 중 한 품목 저장. same=false: 바꾼 수량(blur) / same=true: [그대로 맞음] — 기록된 수량을 다시 세어 보니 같았다.
 // 같은 수량이라도 새 관찰로 남긴다(일반 수정의 "같으면 쓰지 않음"과 다르다). 실패한 품목은 확인되지 않은 채 남고
@@ -3737,7 +3806,8 @@ async function _countModeSave(id, el, same) {
   if (!item) return;
   if (_countSaving.has(id) || _invQtySaving.has(id)) return;
   if (_invAuditPending.has(id)) { showToast('이전 재고 수정 기록 저장이 완료되지 않았습니다. 먼저 [기록 다시 시도]를 눌러 주세요', 3500); return; }
-  const known = item.current_qty !== null && item.current_qty !== undefined && item.current_qty !== '';
+  const known = item.current_qty !== null && item.current_qty !== undefined && item.current_qty !== '' && !_sauceUnitStale(item);
+  const unitNew = _isSauce(id) ? SAUCE_UNIT : (item.unit || '개');
   const restore = () => { el.value = el.defaultValue = known ? String(item.current_qty) : ''; };
   let val;
   if (same) {
@@ -3751,20 +3821,33 @@ async function _countModeSave(id, el, same) {
     if (!/^\d+(\.\d+)?$/.test(v) || Number(v) > 1000000) { restore(); showToast('0 이상의 숫자로 입력해 주세요'); return; }
     val = Number(v);
   }
+  if (_todayGateOn()) {
+    _countSaving.add(id); let w;
+    try { w = await _sauceCountWrite(item, val); } catch (e) { w = { ok: false, msg: '저장하지 못했습니다' }; } finally { _countSaving.delete(id); }
+    if (w.ok) { _countedIds.add(id); el.value = el.defaultValue = String(val); const u = el.parentElement && el.parentElement.querySelector('.inv-unit'); if (u) u.textContent = unitNew; }
+    else { _countedIds.delete(id); restore(); }
+    const c = document.querySelector(`[data-count-iid="${id}"]`); if (c) c.outerHTML = _countCtl(item);
+    _renderCountBar();
+    showToast(w.ok ? `${item.item_name} ${val}${unitNew} 점검 기록 (서버 확인)` : `${item.item_name}: ${w.msg}`, 4000);
+    return;
+  }
   const before = known ? Number(item.current_qty) : null;
   _countSaving.add(id);
   let stage = 'update';
   try {
-    const { error: uErr } = await db.from('items').update({ current_qty: val, updated_at: new Date().toISOString() })
-      .eq('item_id', id).eq('store_id', SID);
+    const patch = { current_qty: val, updated_at: new Date().toISOString() };
+    if (_isSauce(id)) patch.unit = SAUCE_UNIT;   // 수량과 단위를 한 번의 쓰기로
+    const { data: uRows, error: uErr } = await db.from('items').update(patch)
+      .eq('item_id', id).eq('store_id', SID).select('item_id, current_qty, unit');
     if (uErr) throw uErr;
-    item.current_qty = val;
+    if (!uRows || uRows.length !== 1 || Number(uRows[0].current_qty) !== val || (_isSauce(id) && uRows[0].unit !== SAUCE_UNIT)) throw new Error('NOT_STORED');
+    item.current_qty = val; item.unit = uRows[0].unit;
     el.value = el.defaultValue = String(val);
     _invalidateDepletionCache();
     stage = 'audit';
     const { error: aErr } = await db.from('kitchen_operations').insert({
       store_id: SID, item_id: id, item_name: item.item_name,
-      action_type: 'stock_check', quantity: val, unit: item.unit || '개',
+      action_type: 'stock_check', quantity: val, unit: unitNew,
       qty_before: before, qty_after: val,
       input_method: TRUSTED_STOCK_CHECK, raw_text: COUNT_MODE_RAW_TEXT
     });
@@ -3860,7 +3943,7 @@ function renderInventory() {
   });
   else items.sort((a,b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
   document.getElementById('invCount').textContent = items.length + '개';
-  if (!items.length) { grid.innerHTML = '<div class="no-item">품목 없음</div>'; return; }
+  if (!items.length) { grid.innerHTML = (_todayGateOn() && _invNoteHtml()) || '<div class="no-item">품목 없음</div>'; return; }
 
   // 카드뷰만 유지 (목록뷰는 제거됨)
   // 거래처순 정렬이면 그룹으로 렌더링
@@ -3895,7 +3978,7 @@ function renderInventory() {
     grid.classList.add('inv-grid');
     grid.innerHTML = items.map(it => {
       const qty = Number(it.current_qty), tgt = Number(it.target_qty);
-      const cls = !_isKnownQty(it.current_qty) ? '' : qty <= 0 ? 'zero' : qty < tgt ? 'low' : '';
+      const cls = !_isKnownQty(it.current_qty) ? '' : qty <= 0 ? 'zero' : (_todayGateOn() ? _admittedNeedOf(it).state === 'NEEDED' : qty < tgt) ? 'low' : '';
       const vName = _vendors.find(v => v.vendor_id === it.vendor_id)?.vendor_name || '';
       return _renderInvCard(it, qty, tgt, cls, vName);
     }).join('');
@@ -3990,6 +4073,7 @@ const ORDER_METHOD_LABEL = {
 // kitchen_operations의 stock_check 간 소비량을 산출
 // 공식: (이전재고 + 구간내입고) - 현재재고
 async function _calcConsumption(itemId) {
+  if (_todayGateOn()) return { mode: 'target_based', avg: null };   // 경기광주점: 공개 키로 옛 기록을 읽지 않는다
   try {
     const { data: ops } = await db.from('kitchen_operations')
       .select('action_type, quantity, qty_before, qty_after, created_at')
@@ -4081,6 +4165,7 @@ function _calcOrderQty(currentQty, targetQty, consumption, orderUnitQty) {
 // 소진 예측 v1: 최근 14일 소비 기반 소진일 계산
 // 반환: { daysLeft, dailyAvg, dataPoints } 또는 null (데이터 부족)
 async function _calcDepletion(itemId, currentQty) {
+  if (_todayGateOn()) return null;   // 경기광주점: 공개 키로 옛 기록을 읽지 않는다
   try {
     const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
     const { data: ops } = await db.from('kitchen_operations')
@@ -4126,6 +4211,7 @@ async function _calcDepletion(itemId, currentQty) {
 
 // 소진 임박 품목 일괄 계산 (소진 ≤ 3일 + 재고 > 0)
 async function _getDepletionAlerts() {
+  if (_todayGateOn()) return [];   // 경기광주점: 공개 키로 옛 기록을 읽지 않는다
   console.log('[소진예측] 시작');
   const alerts = [];
   // 재고가 있고, 아직 발주 대기/주문 중이 아닌 품목만
@@ -4231,6 +4317,18 @@ function _inventoryTrustOf(currentQty, ops) {
 async function _loadInventoryTrust() {
   const ep = _storeEpoch, sid = SID;
   const next = new Map();
+  if (_todayGateOn()) {   // 같은 로그인 경로로 다시 읽은 오늘 기록만
+    const ok = await refreshItems();
+    if (_storeChanged(ep)) return;
+    if (ok) for (const item of _items) {
+      const mine = _invOps.filter(o => o.item_id === item.item_id), a = mine.filter(o => o.action_type === 'stock_check' && o.input_method === TRUSTED_STOCK_CHECK).pop();
+      if (!a) continue;
+      const td = _todayCountOf(item, mine);
+      next.set(item.item_id, { ..._inventoryTrustOf(item.current_qty, mine), lastPhysicalCountAt: a.created_at, today: td.ok, todayReason: td.reason });
+    }
+    if (ok) _itemTrust = next;
+    return;
+  }
   try {
     const { data: anchors, error } = await db.from('kitchen_operations')
       .select('item_id, created_at').eq('store_id', sid).eq('input_method', TRUSTED_STOCK_CHECK);
@@ -4240,14 +4338,15 @@ async function _loadInventoryTrust() {
     if (since.size) {
       const from = [...since.values()].sort()[0];
       const { data: ops, error: e2 } = await db.from('kitchen_operations')
-        .select('item_id, created_at, operation_id, action_type, qty_before, qty_after, input_method, raw_text')
+        .select('item_id, created_at, operation_id, action_type, qty_before, qty_after, input_method, raw_text, unit' + (_todayGateOn() ? ', writer_action_id' : ''))
         .eq('store_id', sid).in('item_id', [...since.keys()]).gte('created_at', from)
         .order('created_at', { ascending: true }).order('operation_id', { ascending: true });
       if (e2) throw e2;
       for (const [itemId, at] of since) {
         const item = (_items || []).find(i => i.item_id === itemId);
         if (!item) continue;
-        next.set(itemId, { ..._inventoryTrustOf(item.current_qty, (ops || []).filter(o => o.item_id === itemId && o.created_at >= at)), lastPhysicalCountAt: at });
+        const mine = (ops || []).filter(o => o.item_id === itemId && o.created_at >= at), td = _todayCountOf(item, mine);
+        next.set(itemId, { ..._inventoryTrustOf(item.current_qty, mine), lastPhysicalCountAt: at, today: td.ok, todayReason: td.reason });
       }
     }
   } catch (e) {
@@ -4308,7 +4407,8 @@ function _physicalCountAssertion(raw, parsed, ctx) {
   const nm = String(it.item_name || '').replace(/\s/g, '');
   const item = (ctx.items || []).find(x => x.item_name === it.item_name || x.item_name.replace(/\s/g, '') === nm);
   if (!item) return { kind: 'NOT_ELIGIBLE', reason: 'item_unknown' };
-  if (it.unit && item.unit && String(it.unit).trim() !== String(item.unit).trim()) return { kind: 'NOT_ELIGIBLE', reason: 'unit' };
+  if (_isSauce(item.item_id)) { if (String(it.unit || '').trim() !== SAUCE_UNIT) return { kind: 'NOT_ELIGIBLE', reason: 'unit' }; }
+  else if (it.unit && item.unit && String(it.unit).trim() !== String(item.unit).trim()) return { kind: 'NOT_ELIGIBLE', reason: 'unit' };
   if (!ctx.storeId) return { kind: 'NOT_ELIGIBLE', reason: 'store' };
   if (!ctx.writerReady) return { kind: 'NOT_ELIGIBLE', reason: 'not_signed_in' };
   return { kind: 'PHYSICAL_COUNT_ASSERTION', item_id: item.item_id, qty: q, unit: item.unit || it.unit || '' };
@@ -4328,14 +4428,124 @@ function _recordCorrectionOf(raw, items) {
 
 // 확정 OrderNeed: 계산식(_orderNeedOf)은 그대로 두고, 확정(NEEDED/SUFFICIENT)에만 신뢰 Gate를 건다.
 // 판정 뒤에 화면에서 재고가 바뀌었으면(lastQty ≠ current) 다시 읽기 전까지 확인 필요로 둔다.
+// ── 오늘 계수 Gate (경기광주점 store 1) ──
+// 부족분·발주 후보·복사는 "오늘(서울) 신뢰된 계수"가 있는 품목만 쓴다. 그 밖에는 UNKNOWN(NEEDS_VERIFICATION). 다른 매장은 예전 그대로.
+// 다섯 소스의 새 계수는 봉지로만 받는다. 옛 current_qty(개)는 환산하지 않는다 — 새 계수가 수량과 단위를 한 번에 덮어쓸 때만 단위가 봉지가 된다.
+const TODAY_GATE_STORE = 1, SAUCE_UNIT = '봉지', SAUCE_IDS = [14, 13, 15, 17, 16];
+const _todayGateOn = () => Number(SID) === TODAY_GATE_STORE;
+const _isSauce = id => _todayGateOn() && SAUCE_IDS.includes(Number(id));
+const _sauceUnitStale = it => !!it && _isSauce(it.item_id) && String(it.unit || '').trim() !== SAUCE_UNIT;
+function _kstDay(x) { const d = new Date(x); return isNaN(d) ? null : new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10); }
+// 품목 하나의 기록(생성 순, 오늘 것 포함)으로 오늘 계수를 판정한다. 쓰기 없음.
+function _todayCountOf(it, ops, now = Date.now()) {
+  const t = _inventoryTrustOf(it.current_qty, ops);
+  if (!t.trusted) return { ok: false, reason: t.reason };
+  const list = (ops || []).filter(o => o && o.action_type !== 'order');
+  let a = list.length - 1; while (a >= 0 && list[a].action_type !== 'stock_check') a--;
+  if (_kstDay(list[a].created_at) !== _kstDay(now)) return { ok: false, reason: 'NOT_COUNTED_TODAY' };
+  if (list.slice(a).some(o => String(o.unit || '').trim() !== String(it.unit || '').trim())) return { ok: false, reason: 'UNIT_MISMATCH' };
+  if (_isSauce(it.item_id) && String(it.unit || '').trim() !== SAUCE_UNIT) return { ok: false, reason: 'UNIT_NOT_BAG' };
+  if (_todayGateOn()) {
+    if (list.slice(a).some(o => !o.writer_action_id)) return { ok: false, reason: 'NOT_SIGNED_IN_COUNT' };   // 로그인 없이 남은 기록은 신뢰 계수가 아니다
+  }
+  return { ok: true, reason: null, at: list[a].created_at };
+}
 function _admittedNeedOf(it) {
   const n = _orderNeedOf(it);
   if (n.state !== 'NEEDED' && n.state !== 'SUFFICIENT') return n;
+  if (_todayGateOn()) {
+    const g = _itemTrust.get(it.item_id);
+    if (!g || !g.today || g.lastQty !== n.current || _kstDay(g.lastPhysicalCountAt) !== _kstDay(Date.now())) return { ...n, state: 'NEEDS_VERIFICATION', qty: 0, recorded: n.current, reason: g ? (g.todayReason || g.reason || 'NOT_COUNTED_TODAY') : 'NO_TRUST_BASIS' };
+  }
   const t = _itemTrust.get(it.item_id);
   if (t && t.trusted && t.lastQty === n.current) return n;
   return { ...n, state: 'NEEDS_VERIFICATION', qty: 0, recorded: n.current, reason: t ? (t.trusted ? 'CONFLICT' : t.reason) : 'NO_TRUST_BASIS' };
 }
 
+// 발주 후보를 자동으로 만드는 경로의 공통 관문 (store 1). 사람이 직접 말한 주문 입력은 여기 해당하지 않는다(복사에서 다시 막는다).
+function _autoOrderOk(itemId) {
+  if (!_todayGateOn()) return true;
+  const it = (_items || []).find(i => i.item_id === Number(itemId));
+  return !!it && _admittedNeedOf(it).state === 'NEEDED';
+}
+function _autoOrderBlocked(itemId) {
+  if (_autoOrderOk(itemId)) return false;
+  showToast('오늘 센 재고로 확인된 부족이 아니라 발주 후보로 담지 않았어요 — 먼저 재고를 세어 주세요', 3500);
+  return true;
+}
+// 다섯 소스의 계수 저장: 로그인한 운영자 → 기존 서버 writer(STOCK_SET) → 독립 재조회. 공개 키로 직접 쓰지 않는다.
+// 결과를 모르는 요청은 재조회로 확인될 때까지 요청 번호와 원래 내용(수량·봤던 재고)을 그대로 둔다: 같은 수량의 재시도는 그 요청을 글자 그대로 다시 보낸다.
+// 새로고침해도 남게 sessionStorage에 둔다(비밀값 없음). 사용자·매장·품목별, 오늘(서울) 것만 — 어제의 요청을 오늘 계수로 되살리지 않는다.
+const _SAUCE_PEND = 'zk_sauce_pending_v1', _sauceMem = new Map();
+async function _writerUser() { try { const { data } = await _authClient().auth.getSession(); return data?.session?.user?.id || null; } catch { return null; } }
+function _saucePendGet(k, id) {
+  let p = _sauceMem.get(k);
+  if (!p) { try { p = JSON.parse(sessionStorage.getItem(_SAUCE_PEND) || '{}')[k]; } catch { p = null; } }
+  return p && p.body && p.body.action_id === p.id && p.body.item_id === id && p.day === _kstDay(Date.now()) ? p : null;
+}
+function _saucePendSet(k, p) {
+  if (p) _sauceMem.set(k, p); else _sauceMem.delete(k);
+  try { const all = JSON.parse(sessionStorage.getItem(_SAUCE_PEND) || '{}'); if (p) all[k] = p; else delete all[k]; sessionStorage.setItem(_SAUCE_PEND, JSON.stringify(all)); } catch { /* 저장소를 못 쓰면 이 화면의 메모리로만 */ }
+}
+async function _sauceCountWrite(item, val) {
+  const ep = _storeEpoch, sid = SID, id = item.item_id, no = (code, msg) => ({ ok: false, code, msg });
+  const token = await _writerToken(), user = token ? await _writerUser() : null;
+  if (!token || !user) return no('REAUTH', '로그인한 뒤 세어 주세요 (설정 → 입고 기록 로그인) — 저장하지 않았습니다');
+  if (!_stockSetStores.includes(Number(sid))) return no('NOT_READY', '서버의 재고 기록 권한이 준비되지 않았습니다 — 저장하지 않았습니다');
+  if (_storeChanged(ep)) return no('STORE_CHANGED', '매장이 바뀌었습니다');
+  if (_invState.status !== 'ok') return no('NOT_READ', '로그인으로 재고를 다시 확인한 뒤 세어 주세요 — 저장하지 않았습니다');
+  const UNIT = _isSauce(id) ? SAUCE_UNIT : String(item.unit || '').trim();
+  if (!UNIT) return no('NO_UNIT', '단위가 없는 품목이라 저장하지 않았습니다');
+  const k = user + ':' + sid + ':' + id, cur = () => (_items || []).find(i => i.item_id === id) || item;
+  const readOp = a => _invRead(sid, { item_id: id, action_id: a });
+  const gone = r => { if (_INV_DENY.includes(r.code)) _invDenied(r.code); };
+  let pend = _saucePendGet(k, id);
+  if (pend && pend.body.qty !== val) {   // 다른 수량: 앞 요청이 저장됐는지 먼저 확인한다
+    const q = await readOp(pend.id);
+    if (_storeChanged(ep)) return no('STORE_CHANGED', '매장이 바뀌었습니다');
+    if (!q.ok) { gone(q); return no('PENDING_UNKNOWN', `앞서 저장한 ${pend.body.qty}${pend.body.unit}의 결과를 아직 확인하지 못했습니다 — 확인된 뒤 다른 수량을 저장할 수 있습니다`); }
+    const first = pend.body.qty; pend = null; _saucePendSet(k, null);
+    if (q.action) {   // 앞 요청은 저장됐다: 그 값 위의 새 계수로만 이어 간다
+      const ok = await refreshItems(); if (_storeChanged(ep)) return no('STORE_CHANGED', '매장이 바뀌었습니다');
+      if (!ok) return no('NOT_READ', '서버에서 재고를 다시 확인하지 못해 저장하지 않았습니다');
+      if (Number(cur().current_qty) !== first) return no('CONFLICT', '그 사이 재고가 바뀌었습니다 — 다시 확인하고 세어 주세요');
+    }
+  }
+  if (!pend) {
+    const c = cur().current_qty, seen = c === null || c === undefined || c === '' ? null : Number(c), rid = crypto.randomUUID();
+    pend = { id: rid, day: _kstDay(Date.now()), body: { action: 'STOCK_SET', action_id: rid, item_id: id, qty: val, unit: UNIT, source: TRUSTED_STOCK_CHECK, expected_qty: seen } };
+    _saucePendSet(k, pend);   // 보내기 전에 남긴다
+  }
+  const UNKNOWN = '저장 결과를 확인하지 못했습니다 — 같은 수량을 다시 저장하면 두 번 기록되지 않습니다';
+  let res, body = null;
+  try {
+    res = await _fetchT(_WRITER_URL, { method: 'POST', headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(pend.body) }, 15000);
+    body = await res.json();
+  } catch (e) { return no('NO_ANSWER', UNKNOWN); }
+  if (_storeChanged(ep)) return no('STORE_CHANGED', '매장이 바뀌었습니다');
+  if ((await _writerUser()) !== user) { _invDenied('USER_CHANGED'); return no('USER_CHANGED', '로그인한 사용자가 바뀌어 저장됐다고 하지 않습니다'); }
+  if (res.status === 401) { _invDenied('REAUTH'); return no('REAUTH', '다시 로그인해 주세요 — 저장 결과는 로그인 후 같은 수량으로 확인합니다'); }
+  if (res.status === 403) _invDenied('FORBIDDEN');
+  if (res.status !== 200 || !body || body.code !== 'SUCCESS') {
+    // 서버가 이 요청 번호를 저장하지 않았다고 끝낸 답(거절 기록·형식 오류·번호 충돌)일 때만 번호를 버린다. 401·403·404·5xx는 앞선 전송의 결과를 말해 주지 않는다.
+    const ended = !!body && ((res.status === 200 && body.status === 'REJECTED') || res.status === 400 || res.status === 409);
+    if (ended) _saucePendSet(k, null);
+    if (body && body.code === 'CONFLICT') await refreshItems();
+    if (!ended && res.status !== 403 && res.status !== 404) return no('NO_ANSWER', UNKNOWN);
+    return no((body && body.code) || 'REFUSED', body && body.code === 'CONFLICT' ? '그 사이 재고가 바뀌었습니다 — 다시 확인하고 세어 주세요' : '서버가 저장을 거절했습니다 (' + ((body && body.code) || res.status) + ')');
+  }
+  // 독립 재조회: 이 요청의 서버 기록과 품목 값. 둘 다 확인되기 전에는 요청을 버리지 않는다.
+  const back = await readOp(pend.id);
+  if (_storeChanged(ep)) return no('STORE_CHANGED', '매장이 바뀌었습니다');
+  if (!back.ok) gone(back);
+  const r = back.ok && back.items.length === 1 ? back.items[0] : null, o = back.ok ? back.action : null;
+  if (!r || !o || o.writer_action_id !== pend.id || o.store_id !== Number(sid) || o.item_id !== id || Number(o.qty_after) !== val || o.unit !== UNIT) return no('READBACK', '서버는 저장했다고 답했지만 다시 읽어 확인하지 못했습니다 — 같은 수량을 다시 저장하면 두 번 기록되지 않습니다');
+  _saucePendSet(k, null);   // 이 요청이 한 건으로 남은 것을 확인했다
+  if (r.current_qty === null || Number(r.current_qty) !== val || r.unit !== UNIT) { await refreshItems(); return no('SUPERSEDED', '저장된 뒤 재고가 다시 바뀌었습니다 — 다시 확인하고 세어 주세요'); }
+  for (const x of new Set([item, cur()])) { x.current_qty = Number(r.current_qty); x.unit = r.unit; }
+  _invalidateDepletionCache();
+  return { ok: true, operation_id: o.operation_id };
+}
 // "재고 확인": 사람이 지금 직접 센 수량을 입력해 저장하는 명시적 행동. 이 기록부터 신뢰가 시작된다.
 // 쓰기는 두 번(재고 → 확인 기록)이고 트랜잭션이 없다. 어느 단계가 실패하든(오류 응답·예외·reject)
 // 성공이라고 말하지 않고, 끝에 항상 신뢰 판정을 다시 읽어 화면을 실제 상태로 되돌린다.
@@ -4345,19 +4555,28 @@ async function _trustedStockCheck(itemId) {
   if (_stockCheckBusy) return;
   const it = (_items || []).find(i => i.item_id === itemId);
   if (!it) return;
-  const raw = (typeof prompt === 'function') ? prompt(`${it.item_name} — 지금 직접 세어 본 재고를 입력하세요 (단위: ${it.unit || '개'})`, '') : null;
+  const raw = (typeof prompt === 'function') ? prompt(`${it.item_name} — 지금 직접 세어 본 재고를 입력하세요 (단위: ${_isSauce(itemId) ? SAUCE_UNIT : (it.unit || '개')})`, '') : null;
   if (raw === null) return;
   const v = String(raw).trim();
   if (!/^\d+(\.\d+)?$/.test(v) || Number(v) > 1000000) { showToast('0 이상의 숫자로 입력해 주세요'); return; }
   const val = Number(v);
-  const before = (it.current_qty === null || it.current_qty === undefined || it.current_qty === '') ? null : Number(it.current_qty);
+  const before = (it.current_qty === null || it.current_qty === undefined || it.current_qty === '' || _sauceUnitStale(it)) ? null : Number(it.current_qty);
   _stockCheckBusy = true;
+  if (_todayGateOn()) {
+    let w; try { w = await _sauceCountWrite(it, val); } catch (e) { w = { ok: false, msg: '저장하지 못했습니다' }; } finally { _stockCheckBusy = false; }
+    await _loadInventoryTrust(); _renderOrderNeed();
+    showToast(w.ok && _itemTrust.get(itemId)?.today ? `${it.item_name} 재고 ${val}${_isSauce(itemId) ? SAUCE_UNIT : (it.unit || '')} 확인됨` : `${it.item_name}: ${w.msg || '확인되지 않았습니다'}`, 4000);
+    return;
+  }
   let stage = 'update';
   try {
-    const { error: uErr } = await db.from('items').update({ current_qty: val, updated_at: new Date().toISOString() })
-      .eq('item_id', itemId).eq('store_id', SID);
+    const patch = { current_qty: val, updated_at: new Date().toISOString() };
+    if (_isSauce(itemId)) patch.unit = SAUCE_UNIT;
+    const { data: uRows, error: uErr } = await db.from('items').update(patch)
+      .eq('item_id', itemId).eq('store_id', SID).select('item_id, current_qty, unit');
     if (uErr) throw uErr;
-    it.current_qty = val;
+    if (!uRows || uRows.length !== 1 || Number(uRows[0].current_qty) !== val || (_isSauce(itemId) && uRows[0].unit !== SAUCE_UNIT)) throw new Error('NOT_STORED');
+    it.current_qty = val; it.unit = uRows[0].unit;
     stage = 'audit';
     const { error: aErr } = await db.from('kitchen_operations').insert({
       store_id: SID, item_id: itemId, item_name: it.item_name,
@@ -4391,14 +4610,14 @@ function _renderOrderNeed() {
   const by = s => rows.filter(r => r.need.state === s);
   const needed = by('NEEDED'), ok = by('SUFFICIENT'), unknown = by('UNKNOWN'), verify = by('NEEDS_VERIFICATION');
   const skipped = by('NO_TARGET').length + by('INVALID').length;
-  if (!rows.length) { el.innerHTML = ''; return; }
+  if (!rows.length) { el.innerHTML = _todayGateOn() ? _invNoteHtml() : ''; return; }
   // 이미 등록된 발주는 부족량에서 빼지 않고, 상태만 옆에 적는다.
   const openTag = it => {
     const o = (_orderRequests || []).find(r => r.item_id === it.item_id);
     if (!o) return '';
     return `<div class="need-tag">${o.status === 'ordered' ? '주문 완료 · 입고 대기' : '발주 등록됨'} ${Number(o.qty)}${o.unit || ''}</div>`;
   };
-  let html = `<div class="v4-card">`;
+  let html = `<div class="v4-card">` + (_todayGateOn() ? _invNoteHtml() : '');
   if (needed.length) {
     html += `<div class="need-hdr">📉 지금 발주 필요 ${needed.length}개 품목<span class="need-sub">현재 재고가 목표 재고보다 적은 품목 (목표 − 현재)</span></div>
       <table class="v4-table"><thead><tr><th class="v4-name">품목</th><th>현재</th><th>목표</th><th>발주 필요</th></tr></thead><tbody>`;
@@ -5450,7 +5669,7 @@ async function renderOrder(opts) {
     console.log('[suggest] _dismissedItemIds:', [..._dismissedItemIds]);
     console.log('[suggest] _cancelledItemIds:', [..._cancelledItemIds]);
     const needItems = _items.filter(it =>
-      Number(it.current_qty) <= 0 &&
+      Number(it.current_qty) <= 0 && _autoOrderOk(it.item_id) &&
       !_orderedItemIds.has(it.item_id) &&
       !_dismissedItemIds.has(it.item_id) &&
       !_cancelledItemIds.has(it.item_id)
@@ -5486,6 +5705,7 @@ async function renderOrder(opts) {
 
     // 이월 품목 합치기 (중복 제거 + dismissed 체크 + 이미 pending/ordered인 건 제외)
     for (const def of _deferredItems) {
+      if (_todayGateOn()) continue; // 지난 날의 이월 발주는 오늘 후보로 올리지 않는다
       if (_dismissedItemIds.has(def.item_id)) continue; // 제외/주문 완료한 이월 품목 skip
       if (_orderedItemIds.has(def.item_id)) continue; // 이미 pending/ordered 상태면 skip
       if (_cancelledItemIds.has(def.item_id)) continue; // 24시간 이내 취소 품목 skip
@@ -5541,7 +5761,8 @@ async function renderOrder(opts) {
       _pendingRows.push({ status: 'pending', order_id: r.id, item_id: r.item_id, name: r.item_name,
         stockQty: it ? Number(it.current_qty) : null, orderQty: Number(r.qty),
         unit: it?.unit || r.unit || '개', vendor_id: r.vendor_id || it?.vendor_id || null,
-        vendor: (r.vendor_id || it?.vendor_id) ? (_vendors.find(v => v.vendor_id === (r.vendor_id || it?.vendor_id))?.vendor_name || '') : '', checked: true,
+        vendor: (r.vendor_id || it?.vendor_id) ? (_vendors.find(v => v.vendor_id === (r.vendor_id || it?.vendor_id))?.vendor_name || '') : '',
+        checked: !_todayGateOn() || _kstDay(r.created_at) === _kstDay(Date.now()),   // 지난 날 담은 발주는 새 문구에 자동으로 넣지 않는다
         created_at: r.created_at || null });
     }
 
@@ -5665,6 +5886,7 @@ async function renderOrder(opts) {
 
 // 소진 예측 백그라운드 로드 + 캐시
 async function _loadDepletionAsync(existingIds, cancelledIds) {
+  if (_todayGateOn()) return;   // 소진 예측(옛 기록 기반)은 발주 후보가 아니다
   const ep = _storeEpoch;
   try {
     const cacheKey = `zk_depletion_${SID}`;
@@ -5788,6 +6010,7 @@ function _renderTableRow(r) {
 
 // 칩 탭 → 표에 행 추가
 function _chipAdd(itemId) {
+  if (_autoOrderBlocked(itemId)) return;
   const chips = window._chipData || [];
   const chip = chips.find(c => c.item_id === itemId);
   if (!chip) return;
@@ -6006,6 +6229,7 @@ function _tblEdit(td, itemId, col) {
 // 빈 칸으로 두면 아무것도 쓰지 않는다 (모름은 모름 그대로, 아는 값은 그 값 그대로). 바꾸지 않았으면 쓰기 0.
 // 명시한 0("0")만 0으로 기록한다. 소수(2.5)는 그대로 둔다.
 function _tblEditStock(td, itemId) {
+  if (_todayGateOn()) { showToast('경기광주점 재고는 재고 탭의 [재고 점검 시작]에서 세어 주세요', 4000); return; }
   const item = _items.find(x => x.item_id === itemId);
   const known = !!item && _isKnownQty(item.current_qty);
   const input = document.createElement('input');
@@ -6328,6 +6552,7 @@ async function _savePendingQty(orderId) {
 
 // 거래처별 복사 (텍스트만, 상태 변경 없음)
 async function _copyVendorMerged(vendorName) {
+  if (_todayGateOn()) { showToast('이 복사 경로는 오늘 계수 확인이 없어 쓸 수 없어요', 4000); return; }
   const cache = window._textOrderCache || [];
   const items = cache.filter(x => (x.vendor || '거래처 미지정') === vendorName);
   const lines = [];
@@ -6344,12 +6569,65 @@ async function _copyVendorMerged(vendorName) {
   } catch(e) { showToast('복사 실패'); }
 }
 
+// 복사 직전 정본 대조 (store 1). 서버에서 품목·오늘 기록·발주표를 다시 읽고 하나라도 다르면 { ok:false } — 문구는 서버 값으로만 만든다.
+// 이미 복사된 글자는 회수하지 못한다. 확인 직후~붙여넣기 사이의 정정은 막지 못한다 (주장하지 않는다).
+async function _copyGate(rows) {
+  const ep = _storeEpoch, sid = SID, now = Date.now(), no = why => ({ ok: false, why });
+  const ids = [...new Set(rows.map(r => Number(r.item_id)))];
+  if (!ids.length) return no('복사할 품목이 없습니다');
+  if (ids.length !== rows.length) return no('같은 품목이 두 줄이라 복사하지 않았어요');
+  const all = ids.some(i => SAUCE_IDS.includes(i)) ? [...new Set(ids.concat(SAUCE_IDS))] : ids;
+  const from = new Date(_kstDay(now) + 'T00:00:00+09:00').toISOString();
+  let I, O, R;
+  try {
+    const [inv, ord] = await Promise.all([_invRead(sid),
+      db.from('order_requests').select('*').eq('store_id', sid).in('item_id', all).in('status', ['pending', 'ordered'])]);
+    if (!inv.ok) { if (_INV_DENY.includes(inv.code)) _invDenied(inv.code); return no(_INV_MSG[inv.code] || '서버를 다시 확인하지 못해 복사하지 않았어요'); }
+    I = { data: inv.items }; O = { data: inv.ops }; R = ord;
+  } catch (e) { return no('서버를 다시 확인하지 못해 복사하지 않았어요'); }
+  if (_storeChanged(ep)) return no('매장이 바뀌어 복사하지 않았어요');
+  if (I.error || O.error || R.error || !Array.isArray(I.data) || !Array.isArray(O.data) || !Array.isArray(R.data)) return no('서버를 다시 확인하지 못해 복사하지 않았어요');
+  const item = id => I.data.find(x => x.item_id === id), lines = [];
+  for (const id of all) {
+    const it = item(id); if (!it) return no('품목을 서버에서 찾지 못해 복사하지 않았어요');
+    const c = _todayCountOf(it, O.data.filter(o => o.item_id === id), now);
+    if (!c.ok) return no(`${it.item_name}: 오늘 센 기록이 확인되지 않아(UNKNOWN) 복사하지 않았어요`);
+  }
+  for (const r of rows) {
+    const it = item(Number(r.item_id)), n = _orderNeedOf(it), mine = R.data.filter(x => x.item_id === it.item_id), pend = mine.filter(x => x.status === 'pending');
+    if (mine.some(x => x.status === 'ordered')) return no(`${it.item_name}: 이미 주문 기록이 있어 복사하지 않았어요`);
+    if (pend.length !== 1 || _kstDay(pend[0].created_at) !== _kstDay(now)) return no(`${it.item_name}: 오늘 담은 발주가 아니라 복사하지 않았어요`);
+    if (n.state !== 'NEEDED') return no(`${it.item_name}: 오늘 계수로는 부족하지 않아 복사하지 않았어요`);
+    if (Number(pend[0].qty) !== n.qty || Number(r.qty) !== n.qty || String(pend[0].unit || '') !== String(it.unit || '')) return no(`${it.item_name}: 발주 수량이 서버 부족분(${n.qty}${it.unit || ''})과 달라 복사하지 않았어요`);
+    lines.push({ name: it.item_name, qty: n.qty, unit: it.unit || '', vendor: (_vendors || []).find(v => v.vendor_id === (pend[0].vendor_id || it.vendor_id))?.vendor_name || '거래처 미지정' });
+  }
+  // 새로고침·날짜 경계: 확인이 오늘 안에 끝났어야 한다
+  if (_kstDay(Date.now()) !== _kstDay(now)) return no('날짜가 바뀌어 복사하지 않았어요');
+  return { ok: true, lines };
+}
+let _copyBusy = false;
+async function _gatedCopy(rows, withHeader) {
+  if (_copyBusy) return false; _copyBusy = true;
+  try {
+    const g = await _copyGate(rows);
+    if (!g.ok) { showToast(g.why, 5000); return false; }
+    const groups = new Map(); for (const l of g.lines) { if (!groups.has(l.vendor)) groups.set(l.vendor, []); groups.get(l.vendor).push(`${l.name} ${l.qty}${l.unit}`); }
+    const text = withHeader ? [...groups].map(([v, ls]) => `[${v}]\n${ls.join('\n')}`).join('\n\n') : [...groups.values()].flat().join('\n');
+    try { await navigator.clipboard.writeText(text); } catch (e) { showToast('복사 실패'); return false; }
+    return g.lines.length;
+  } finally { _copyBusy = false; }
+}
+
 // 전체 복사 (텍스트만, 상태 변경 없음)
 function _copyAllMerged() {
   // 체크 ON인 품목만 거래처별 그룹핑 → 바텀시트 표시
   _updateTextOrderCache();
   const cache = window._textOrderCache || [];
   if (!cache.length) { showToast('복사할 품목이 없습니다'); return; }
+  if (_todayGateOn()) {   // 시트에 보이는 문구도 오늘 계수로 확정된 부족만 (복사할 때 서버를 다시 읽는다)
+    const bad = cache.find(it => !_autoOrderOk(it.item_id));
+    if (bad) { showToast('오늘 센 재고로 확인되지 않은 품목(UNKNOWN)이 있어 복사할 수 없어요 — 세거나 체크를 풀어 주세요', 5000); return; }
+  }
   const groups = new Map();
   for (const it of cache) {
     if (it.qty <= 0) continue;
@@ -6383,6 +6661,11 @@ function _closeCopySheet() {
 async function _copyVendorGroup(vendor, itemIds) {
   const cache = window._textOrderCache || [];
   const items = cache.filter(it => itemIds.includes(it.item_id) && it.qty > 0);
+  if (_todayGateOn()) {
+    const n = await _gatedCopy(items, false);
+    if (n) { showToast(`${vendor} ${n}건 발주 내용을 복사했습니다 — 주문은 아직 기록되지 않았어요`, 3000); _closeCopySheet(); }
+    return;
+  }
   const text = items.map(it => `${it.name} ${it.qty}${it.unit}${(typeof _purchaseUnitNote === 'function' ? _purchaseUnitNote(it.item_id, it.qty, it.unit) : '')}`).join('\n');
   try {
     await navigator.clipboard.writeText(text);
@@ -6395,6 +6678,11 @@ async function _copyVendorGroup(vendor, itemIds) {
 async function _copyAllGroups() {
   _updateTextOrderCache();
   const cache = window._textOrderCache || [];
+  if (_todayGateOn()) {
+    const n = await _gatedCopy(cache.filter(it => it.qty > 0), true);
+    if (n) { showToast(`전체 ${n}건 발주 내용을 복사했습니다 — 주문은 아직 기록되지 않았어요`, 3000); _closeCopySheet(); }
+    return;
+  }
   const groups = new Map();
   for (const it of cache) {
     if (it.qty <= 0) continue;
@@ -6439,6 +6727,7 @@ async function _dismissSuggest(itemId) {
 }
 
 async function _orderConfirmSuggest(itemId, name, qty, unit) {
+  if (_autoOrderBlocked(itemId)) return;
   const item = _items.find(i => i.item_id === itemId);
   if (!item) return;
   const inp = document.getElementById('orec_' + itemId);
@@ -6477,6 +6766,7 @@ function _purchaseUnitNote(itemId, qty, unit) {
 }
 
 function _copyVendorOrder(vendorName, itemIds) {
+  if (_todayGateOn()) { showToast('이 복사 경로는 오늘 계수 확인이 없어 쓸 수 없어요', 4000); return; }
   const lines = [];
   for (const id of itemIds) {
     const inp = document.getElementById('orec_' + id);
@@ -6569,6 +6859,7 @@ async function _markTextItemsAsOrdered(items) {
 }
 
 async function _copyOrderText(btn, vendorName) {
+  if (_todayGateOn()) { showToast('이 복사 경로는 오늘 계수 확인이 없어 쓸 수 없어요', 4000); return; }
   console.log('[copyOrder] _copyOrderText 클릭:', vendorName);
   const els = document.querySelectorAll(`[data-textorder-vendor="${vendorName}"]`);
   const lines = [...els].map(el => el.textContent);
@@ -6589,6 +6880,7 @@ async function _copyOrderText(btn, vendorName) {
 }
 
 async function _copyOrderTextAll() {
+  if (_todayGateOn()) { showToast('이 복사 경로는 오늘 계수 확인이 없어 쓸 수 없어요', 4000); return; }
   console.log('[copyOrder] _copyOrderTextAll 클릭');
   const groups = _getTextOrderData();
   if (!groups.size) { showToast('복사할 항목이 없습니다'); return; }
@@ -6621,6 +6913,7 @@ async function _confirmAllOrders() {
     const qty = parseInt(inp.value) || 0;
     if (qty <= 0) continue;
     const itemId = parseInt(inp.dataset.itemId);
+    if (_autoOrderBlocked(itemId)) continue;
     const name = inp.dataset.name;
     const unit = inp.dataset.unit;
     const vendorId = inp.dataset.vendorId ? parseInt(inp.dataset.vendorId) : null;
@@ -7045,6 +7338,7 @@ function _authClient() {
   return _authDb;
 }
 let _writerReady = false;                                   // TRUSTED_WRITER_READY — 서버 readiness 응답이 정한다
+let _stockSetStores = [];   // 로그인한 사용자가 재고를 셀 수 있는 매장 (서버 readiness의 stock_set)
 let _writerCaps = [];                                       // 서버 writer가 받는 추가 기능 (readiness capabilities)
 let _writerState = { status: 'signed_out', reason: '' };    // signed_out | reauth | not_ready | ready
 // 각 기록이 보낼 수 있는 필드 (Edge 함수의 허용 목록과 같다). 값이 없는 필드는 보내지 않는다 — 모르는 것을 채우지 않는다.
@@ -7067,7 +7361,7 @@ async function _writerToken() {
   try { const { data } = await _authClient().auth.getSession(); return data?.session?.access_token || null; } catch { return null; }
 }
 async function _refreshWriterReadiness() {
-  _writerReady = false; _writerCaps = [];
+  _writerReady = false; _writerCaps = []; _stockSetStores = [];
   const token = await _writerToken();
   if (!token) { _writerState = { status: 'signed_out', reason: '' }; return false; }
   if (!_supplyAvailable) { _writerState = { status: 'not_ready', reason: 'CORE_ABSENT' }; return false; }
@@ -7077,6 +7371,7 @@ async function _refreshWriterReadiness() {
   if (res.status === 401) { _writerState = { status: 'reauth', reason: 'REAUTH_REQUIRED' }; return false; }
   if (!res.ok) { _writerState = { status: 'not_ready', reason: 'BACKEND_ABSENT' }; return false; }
   try { body = await res.json(); } catch { body = null; }
+  _stockSetStores = body && body.api_version === _WRITER_API && body.stock_set && body.stock_set.ready === true && Array.isArray(body.stock_set.store_ids) ? body.stock_set.store_ids : [];
   _writerReady = !!(body && body.api_version === _WRITER_API && body.ready === true);
   _writerCaps = _writerReady && Array.isArray(body.capabilities) ? body.capabilities.filter(c => typeof c === 'string') : [];
   _writerState = { status: _writerReady ? 'ready' : 'not_ready', reason: (body && body.reason) || 'UNKNOWN' };
@@ -7220,10 +7515,12 @@ async function _writerSignIn() {
   await _refreshWriterReadiness();
   await _renderWriterAuthCard();
   await _renderOrderKeepScroll();
+  if (_todayGateOn()) _invPaint();
 }
 async function _writerSignOut() {
+  if (_todayGateOn()) _invDenied('SIGNED_OUT');   // 먼저 화면에서 내린다
   try { await _authClient().auth.signOut(); } catch { /* 로컬 세션은 아래에서 무효 처리 */ }
-  _writerReady = false; _writerState = { status: 'signed_out', reason: '' };
+  _writerReady = false; _stockSetStores = []; _writerState = { status: 'signed_out', reason: '' };
   if (typeof _chatReset === 'function') { _chatReset(); const rl = document.getElementById('resList'); if (rl) rl.innerHTML = ''; }   // 로그아웃: 저장된 대화는 화면에서 내린다 (다시 로그인하면 복원)
   await _renderWriterAuthCard();
   await _renderOrderKeepScroll();
@@ -7384,6 +7681,7 @@ function _inlineEditOrderQty(span, orderId, unit) {
 // 재고 부족 제안 → 발주 등록
 async function createOrderFromSuggest(itemId, itemName, qty, unit, vendorId) {
   if (qty <= 0) { showToast('발주 수량을 입력해 주세요.'); return; }
+  if (_autoOrderBlocked(itemId)) return;
   const { skipped } = await _insertOrderIfNotDup({
     store_id: SID, item_id: itemId, item_name: itemName,
     qty: qty, unit: unit, vendor_id: vendorId, status: 'pending'
@@ -7527,6 +7825,7 @@ async function changeItemVendor(itemId, vendorId, sel) {
 }
 
 function copyAndOpenKakao(encoded) {
+  if (_todayGateOn()) { showToast('이 복사 경로는 오늘 계수 확인이 없어 쓸 수 없어요', 4000); return; }
   const text = decodeURIComponent(encoded);
   navigator.clipboard.writeText(text).then(() => {
     showToast('📋 발주 내용 복사됨', 2000);
@@ -10007,7 +10306,8 @@ async function _srAct(a, v) {
       _SR.order = { id: r.order_id, hash: r.message_hash, copied: false }; _SR.note = '';
       await _srLoad(); return _srShow('order'); }
     case 'resume': _SR.order = { id: v, copied: false }; _SR.note = ''; return _srShow('order');
-    case 'copy': { const o = (_SR.view.orders || []).find(x => x.order_id === _SR.order.id);
+    case 'copy': { if (_todayGateOn()) { showToast('이 복사 경로는 오늘 계수 확인이 없어 쓸 수 없어요', 4000); return; }
+      const o = (_SR.view.orders || []).find(x => x.order_id === _SR.order.id);
       try { await navigator.clipboard.writeText(o.message_text); _SR.order.copied = true; _SR.order.hash = o.message_hash; showToast('📋 문자 내용을 복사했어요'); }
       catch { showToast('복사하지 못했어요. 길게 눌러 직접 복사해 주세요.'); _SR.order.copied = true; _SR.order.hash = o.message_hash; }
       return _srRender(); }
@@ -10292,6 +10592,7 @@ function _hideFloatResult() {
 // 지금 재고가 그 기록의 결과 값일 때만 되돌린다 — 그 뒤에 재고가 바뀌었으면(다른 입력·다른 화면) 덮어쓰지 않는다.
 // 이전 값이 재고 모름이었으면 모름으로 되돌린다 (0으로 만들지 않는다). 같은 기록을 두 번 되돌리지 않는다.
 async function undoOperations(opIds, cardEl) {
+  if (_todayGateOn()) { addResult('되돌리기', '경기광주점 재고는 되돌리기 대신 다시 세어 주세요 — 아무것도 바꾸지 않았습니다.', 'err'); return; }
   if (!confirm('이 입력을 되돌리시겠습니까? (기록은 지우지 않고, 되돌린 기록을 남깁니다)')) return;
   const btn = cardEl && cardEl.querySelector('.undo-btn');
   if (btn) btn.disabled = true;
@@ -10536,7 +10837,7 @@ async function _createOrderFromSuggestion() {
   let count = 0;
   for (const it of items) {
     const item = _items.find(i => i.item_name === it.name);
-    if (!item) continue;
+    if (!item || _autoOrderBlocked(item.item_id)) continue;
     const { skipped } = await _insertOrderIfNotDup({
       store_id: SID, item_id: item.item_id, item_name: it.name,
       qty: it.suggested_qty, unit: it.unit, vendor_id: it.vendor_id || null, status: 'pending'
@@ -12049,6 +12350,7 @@ async function v3AddToOrder(itemId, itemName, qty) {
 
 // 주문하기
 async function v3OrderNow(itemId, itemName, qty) {
+  if (_autoOrderBlocked(itemId)) return;
   await recordNotificationOnAction({ item_id: itemId, item_name: itemName, store_id: SID }, SID);
   await db.from('order_notifications')
     .update({ user_action: 'ordered', action_at: new Date().toISOString() })
