@@ -143,7 +143,7 @@ async function _writerToken() { return _session()?.access_token || null; }
 async function _writerUser() { return _session()?.user.id || null; }
 let _reads = 0;
 async function _fetchT(url, opts) {
-  if (++_reads > 1 || url !== _INV_URL + '?store_id=1' || opts.method !== 'GET') throw new Error('blocked');
+  if (++_reads > 1 || url !== new URL(_INV_URL + '?store_id=1').href || opts.method !== 'GET') throw new Error('blocked');
   return fetch(url, { method: 'GET', headers: opts.headers, cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
 }
 async function refreshItems() { const r = await _invRead(SID); _invApply(r); return r.ok; }
