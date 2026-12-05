@@ -765,6 +765,47 @@ tr.v4-ordered td.v4-name{text-decoration:line-through;color:var(--dim)}
 .v3-skip-menu .v3-skip-cancel{background:#fff;color:#999;text-align:center;margin-top:4px}
 .v3-empty-card{background:#f0f8f0;border:1px solid #c8e6c9;border-radius:12px;padding:12px 14px;text-align:center;font-size:13px;color:#2e7d32}
 </style>
+<style id="zkc-style">
+/* 오늘 재고 세기 (B안) — 추가 화면. 기존 규칙은 바꾸지 않는다. */
+.navs .home-clock{order:-2}.navs .zkc-nav{order:-1}.zkc-nav[hidden]{display:none}
+body.zkc-on .global-input-zone{display:none}body.zkc-on #toast{bottom:auto;top:96px}
+#tab-count.tab{padding:0;gap:0;overflow:hidden;background:#e9eef2}
+.zkc-top{background:var(--surface);border-bottom:1px solid var(--border);padding:6px 12px 8px;flex-shrink:0}
+.zkc-top .zkc-store{font-weight:700;font-size:16px}.zkc-top .zkc-store small{font-weight:400;font-size:12px;color:var(--dim);margin-left:6px;white-space:nowrap}
+.zkc-seg{display:flex;gap:6px;margin-top:6px}.zkc-seg button{flex:1;border:1px solid var(--border);background:var(--surface);border-radius:10px;padding:9px 6px;font-weight:600;font-size:14px;min-height:44px;font-family:inherit;color:var(--text);cursor:pointer}
+.zkc-seg button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.zkc-strip{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 12px;background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0}.zkc-strip b{font-size:15px}
+.zkc-bad{background:#fdeceb;color:#c9291c;border:1px solid #c9291c;border-radius:8px;padding:5px 9px;font-weight:700;min-height:34px;font-family:inherit;font-size:13px;cursor:pointer}
+.zkc-cols{flex:1;min-height:0;display:flex}.zkc-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}.zkc-pane + .zkc-pane{border-left:1px solid var(--border)}
+.zkc-list{flex:1;min-height:0;overflow-y:auto;padding:6px 8px 10px;overscroll-behavior:contain}
+.zkc-row{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:5px 10px;margin-bottom:5px;min-height:50px;cursor:pointer}
+.zkc-row.active{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset;background:#e6f3ec}.zkc-row.failed{border-color:#c9291c;background:#fdeceb}
+.zkc-row .zkc-nm{flex:1;min-width:0}.zkc-row .zkc-nm b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.zkc-row .zkc-nm small{color:var(--dim);font-size:12px}
+.zkc-row .zkc-q{font-size:22px;font-weight:700;color:var(--accent);min-width:44px;text-align:right;white-space:nowrap}.zkc-row .zkc-q small{font-size:12px;font-weight:500;color:var(--dim);margin-left:2px}.zkc-row .zkc-q.none{color:#a9b4af;font-size:15px;font-weight:500}
+.zkc-chip{font-size:12px;border-radius:999px;padding:2px 8px;white-space:nowrap;display:inline-block;margin-top:2px}.zkc-chip.ok{background:#e6f3ec;color:var(--accent)}.zkc-chip.wait,.zkc-chip.no{background:#eef0f2;color:var(--dim)}.zkc-chip.err{background:#c9291c;color:#fff;white-space:normal;border-radius:8px}
+.zkc-retry{background:#c9291c;color:#fff;border:0;border-radius:8px;padding:8px 10px;font-weight:700;font-size:13px;min-height:40px;white-space:nowrap;font-family:inherit;cursor:pointer}
+.zkc-more{width:100%;border:1px dashed var(--border);background:transparent;border-radius:12px;padding:12px;color:var(--dim);margin-bottom:6px;min-height:44px;font-family:inherit;font-size:14px;cursor:pointer}
+.zkc-pad{background:var(--surface);border-top:1px solid var(--border);padding:8px 8px calc(8px + env(safe-area-inset-bottom));flex-shrink:0}
+.zkc-disp{display:flex;align-items:baseline;gap:8px;padding:0 4px 6px}.zkc-disp .zkc-who{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.zkc-disp .zkc-who small{display:block;font-weight:400;color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.zkc-val{font-size:28px;font-weight:700;min-width:70px;text-align:right;border-bottom:2px solid var(--accent);padding:0 4px}.zkc-val.empty{color:#b8c2bd}
+.zkc-keys{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.zkc-keys button{height:44px;border-radius:10px;border:1px solid var(--border);background:#f6f8f7;font-size:20px;font-weight:600;font-family:inherit;color:var(--text);cursor:pointer}
+.zkc-keys button.fn{font-size:13px;background:#eef1ef}.zkc-keys button.save{background:var(--accent);border-color:var(--accent);color:#fff;font-size:16px;grid-row:span 2;height:auto}.zkc-keys button:disabled{opacity:.4}
+.zkc-wide{width:100%;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:10px;padding:10px 14px;font-weight:700;min-height:44px;font-family:inherit;font-size:15px;cursor:pointer}
+.zkc-order{flex:1;min-height:0;overflow-y:auto;padding:8px 10px 14px}.zkc-note{font-size:12px;color:var(--dim);padding:2px 4px 8px}
+.zkc-sec{background:var(--surface);border:1px solid var(--border);border-radius:12px;margin-bottom:8px;overflow:hidden}
+.zkc-sec h3{margin:0;padding:9px 12px;font-size:15px;display:flex;align-items:center;gap:8px}.zkc-sec h3 .n{font-size:18px}.zkc-sec h3 small{font-weight:400;color:var(--dim);font-size:12px;flex:1}
+.zkc-sec.need h3{background:#fdeceb;color:#c9291c}.zkc-sec.unc h3{background:#fdf1e3;color:#b4530a}.zkc-sec.nt h3{background:#f1f3f2;color:#4d5a54}.zkc-sec.ok h3{background:#e6f3ec;color:var(--accent)}.zkc-sec.bad h3{background:#c9291c;color:#fff}.zkc-sec.bad h3 small{color:#fff}
+.zkc-it{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid #eef1ef;font-size:14px}.zkc-it .zkc-nm{flex:1;min-width:0}.zkc-it .zkc-nm small{display:block;color:var(--dim);font-size:12px}.zkc-big{font-size:20px;font-weight:700;color:#c9291c;white-space:nowrap}
+.zkc-zero{background:#17211c;color:#fff;border-radius:6px;font-size:11px;padding:1px 6px;margin-left:4px;white-space:nowrap}
+.zkc-link{border:1px solid currentColor;background:transparent;border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600;min-height:36px;font-family:inherit;color:inherit;cursor:pointer}
+.zkc-names{padding:8px 12px;border-top:1px solid #eef1ef;color:var(--dim);font-size:13px;line-height:1.7}
+.zkc-state{padding:14px}
+@media (max-width:599px){.zkc-top .zkc-store small{display:none}.zkc-top{padding:5px 12px 6px}}
+
+.zkc-say{flex:none;padding:8px 10px 6px;border-bottom:1px solid var(--border);background:var(--surface,#fff)}.zkc-say-in{display:flex;gap:6px}.zkc-say-in input{flex:1;min-width:0;font:inherit;font-size:15px;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg);color:var(--text)}.zkc-say-in button{font:inherit;font-size:14px;font-weight:700;padding:0 14px;border:0;border-radius:9px;background:var(--accent);color:#fff}
+.zkc-say-log{margin-top:6px;display:flex;flex-direction:column;gap:4px}.zkc-say-a{font-size:13px;line-height:1.35;padding:5px 8px;border-radius:8px;background:#f1f4f2}.zkc-say-a q{display:block;color:var(--dim);font-size:12px;quotes:'‘' '’'}.zkc-say-a.ok{background:#e6f4ec;color:#14532d}.zkc-say-a.wait{background:#fff7e0;color:#7a5b00}.zkc-say-a.err{background:#fdecea;color:#9b1c13}.zkc-say-a.no{background:#f3f3f3;color:#555}.zkc-say-a.old{opacity:.6}
+.zkc-say-a.ask{background:#fff1e0;color:#8a4b00;border:1px solid #f0b46a}
+</style>
 </head>
 <body>
 
@@ -776,6 +817,7 @@ tr.v4-ordered td.v4-name{text-decoration:line-through;color:var(--dim)}
     <button class="nav active" onclick="switchTab('input',this)">홈</button>
     <button class="nav" onclick="switchTab('inventory',this)">재고</button>
     <button class="nav" onclick="switchTab('settings',this)">설정</button>
+    <button class="nav zkc-nav" hidden onclick="zkCount.open(this)">세기</button>
   </div>
 </div>
 
@@ -885,6 +927,8 @@ tr.v4-ordered td.v4-name{text-decoration:line-through;color:var(--dim)}
   <div id="orderList"><div class="no-item">로딩 중...</div></div>
 </div>
 -->
+
+<div id="tab-count" class="tab"></div>
 
 <!-- 설정탭 (테스트 + 관찰 통합) -->
 <div id="tab-settings" class="tab">
@@ -12526,6 +12570,273 @@ async function v3Feedback(itemId, wasCorrect) {
 
 // 화면 골격이 그려지면 바로 시작한다 (예전: 이유 없는 0.5초 대기)
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => init()); else setTimeout(() => init(), 0);
+</script>
+<script id="zkc-script">
+// 오늘 재고 세기 (B안) — 경기광주점처럼 오늘 계수로 발주를 판단하는 매장의 추가 화면.
+// 저장·재조회·판단은 본체의 기존 함수만 쓴다: _sauceCountWrite(로그인 → STOCK_SET → 기록 재조회), _loadInventoryTrust, _admittedNeedOf.
+// 이 화면은 쓰기 경로를 새로 만들지 않고, 기존 함수의 본문도 바꾸지 않는다. 품목마다 바로 저장하고, 본체가 서버 기록을 확인했을 때만 "저장됨"이라고 한다.
+(() => {
+  'use strict';
+  const BOOT_HASH = location.hash;   // init()이 #home으로 바꾸기 전의 주소
+  const Z = { alias: null, row: {}, fixed: new Set(), active: null, buf: '', view: 'count', showAll: false, hint: '', epoch: null, day: _kstDay(Date.now()), seq: 0, chain: Promise.resolve(), trustTimer: null, trustBusy: false, loading: false, say: [], sayText: '' };
+  const $ = s => document.querySelector(s), esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const hhmm = x => { const d = new Date(x); return isNaN(d) ? '' : d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false }); };
+  const tab = () => document.getElementById('tab-count'), on = () => { const t = tab(); return !!t && t.classList.contains('active'); }, wide = () => window.innerWidth >= 600;
+  const list = () => (_items || []).slice().sort((a, b) => String(a.item_name).localeCompare(String(b.item_name), 'ko') || a.item_id - b.item_id), item = id => (_items || []).find(i => i.item_id === id);
+  const unitOf = it => _isSauce(it.item_id) ? SAUCE_UNIT : String(it.unit || '').trim(), hasTarget = it => Number(it.target_qty) > 0;
+  const has = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));   // 수량이 실제로 있다 (빈 값·null은 0이 아니다)
+  const known = it => has(it.current_qty);
+  // 요청 번호로 읽은 서버 기록에 수량이 없으면 그 기록은 저장 확인의 근거가 아니다: 본체의 재확인(Number(null) = 0)이 빈 수량을 0으로 확인하지 않게
+  // 이 응답을 "확인 못 함"으로 돌려준다. 결과를 모르는 요청은 본체가 그 번호 그대로 남겨 두므로 [다시 보내기]도 같은 번호다. 읽기·쓰기를 새로 하지 않는다.
+  { const read = _invRead; _invRead = async (sid, q = {}) => { const r = await read(sid, q); return q && q.action_id && r && r.ok && r.action && !has(r.action.qty_after) ? { ok: false, code: 'NO_QTY' } : r; }; }
+  // v06: '뽀모도로'로 말한 저장은 같은 STOCK_SET 요청에 alias 'POMODORO'를 붙인다. 서버가 쓰기와 같은 트랜잭션에서 13번·등록명·유일성을 확인한다.
+  // 본체가 보내기 전에 남기는 요청(_saucePendSet)에 붙이므로, 결과를 모를 때 [다시 보내기]도 같은 번호·같은 alias로 간다. 다른 요청은 건드리지 않는다.
+  { const set = _saucePendSet; _saucePendSet = (k, p) => { if (p && p.body && p.body.action === 'STOCK_SET' && Z.alias !== null && Z.alias !== undefined && p.body.item_id === Z.alias && !('alias' in p.body)) { p.body.alias = 'POMODORO'; Z.aliasRid = p.id; } return set(k, p); }; }
+  // v09: '뽀모도로' 저장이 진행되는 동안 같은 품목의 다른 저장(다른 화면 포함)은 겹쳐 돌지 않는다 — 그 앞의 저장이 끝난 뒤 '뽀모도로'가, '뽀모도로'가 끝난 뒤 그 뒤의 저장이 간다.
+  // 그래서 위의 표시는 이 말의 요청에만 붙고, 이 말이 기다리는 요청 번호(rid)는 본체가 보내기 전에 남기는 그 요청이다. 같은 품목에 '뽀모도로'가 없을 때는 이전과 똑같이 바로 간다.
+  // v10: 기다림에 상한(10초)을 둔다. 앞선 같은 품목 저장이 그 안에 끝나지 않으면 '뽀모도로'는 보내지 않고 LANE_BUSY(확인 필요)로 끝난다.
+  //      '뽀모도로'를 기다리던 다른 저장도 상한이 지나면 보내지 않고 끝난다. 어느 쪽도 겹쳐 보내지 않는다.
+  //      뒤 저장은 '뽀모도로'(와 그 뒤에 먼저 줄 선 저장)만 기다린다: 보내지 않고 끝난 '뽀모도로' 뒤의 저장은 그 앞의 멈춘 저장을 기다리지 않는다.
+  { const write = _sauceCountWrite, open = {}, pomo = {}, queued = {}, LANE_WAIT_MS = 10000;
+    const within = ps => new Promise(res => { const t = setTimeout(() => res(false), LANE_WAIT_MS); Promise.all(ps.map(p => p.then(() => {}, () => {}))).then(() => { clearTimeout(t); res(true); }); });
+    const busy = () => ({ ok: false, code: 'LANE_BUSY', msg: '같은 품목의 다른 저장이 아직 끝나지 않아 저장하지 않았습니다 — 잠시 뒤 다시 저장해 주세요' });
+    const track = (bag, id, p) => { const b = bag[id] = bag[id] || new Set(); b.add(p); const done = () => { b.delete(p); }; p.then(done, done); };
+    _sauceCountWrite = (it, val, alias) => { const id = it && it.item_id, ali = alias === 'POMODORO';
+      const run = async () => {
+        const user = await _writerUser(), before = user ? _saucePendGet(user + ':' + SID + ':' + id, id) : null;
+        if (before && before.body && before.body.alias !== 'POMODORO') return { ok: false, code: 'PENDING_PLAIN', keep: true };   // 결과 모르는 다른 저장(숫자판·다른 화면)이 먼저: 그 요청에 이름 확인을 덧씌우지 않는다
+        Z.alias = id; Z.aliasRid = null;
+        try { const w = await write(it, val); const own = Z.aliasRid || (before && before.body && before.body.qty === val && before.body.alias === 'POMODORO' ? before.id : null); return { ...w, rid: own }; }
+        finally { Z.alias = null; Z.aliasRid = null; } };
+      let p;
+      if (ali) { const ahead = [...(open[id] || [])]; p = (ahead.length ? within(ahead) : Promise.resolve(true)).then(ok => ok ? run() : busy()); track(pomo, id, p); }   // 같은 품목의 앞선 저장이 모두 끝난 뒤에만 보낸다
+      else if ((pomo[id] || new Set()).size) { p = within([...pomo[id], ...(queued[id] || [])]).then(ok => ok ? write(it, val) : busy()); track(queued, id, p); }   // '뽀모도로'와 그 뒤에 먼저 줄 선 저장이 끝난 뒤, 차례로
+      else p = write(it, val);   // '뽀모도로'가 없으면 이전과 같이 바로
+      track(open, id, p);
+      return p; }; }
+  const today = id => { const g = _itemTrust.get(id), it = item(id); return g && g.today && it && known(it) && g.lastQty === Number(it.current_qty) && _kstDay(g.lastPhysicalCountAt) === _kstDay(Date.now()) ? g : null; };   // 서버가 오늘 로그인 계수로 확인한 품목
+  const counted = id => { const r = Z.row[id]; return r && r.state === 'saved' ? { qty: r.qty, at: r.at } : today(id) ? { qty: Number(item(id).current_qty), at: today(id).lastPhysicalCountAt } : null; };
+  const state = id => (Z.row[id] || {}).state || (today(id) ? 'saved' : 'idle');
+  const was = it => counted(it.item_id) ? '' : !known(it) ? '기록 없음' : `기록 ${Number(it.current_qty)}${esc(String(it.unit || ''))}${_sauceUnitStale(it) ? ' (옛 단위)' : ''}`;
+  const sameValue = it => !counted(it.item_id) && known(it) && !_sauceUnitStale(it) ? Number(it.current_qty) : null;
+  const shown = () => list().filter(i => Z.showAll || hasTarget(i) || counted(i.item_id) || Z.row[i.item_id]).map(i => i.item_id);
+  const failed = () => Object.keys(Z.row).map(Number).filter(id => Z.row[id].state === 'failed' && item(id)), saving = () => Object.values(Z.row).filter(r => r.state === 'saving').length;
+  const tally = () => { const all = list().filter(hasTarget); return { total: all.length, done: all.filter(i => counted(i.item_id)).length }; };
+  // 본체의 판단을 그대로 묶기만 한다
+  function groups() {
+    const g = { need: [], unc: [], ok: [], nt: [], invalid: 0, pending: 0 };
+    for (const it of list()) { const n = _admittedNeedOf(it), r = Z.row[it.item_id];
+      if (r && r.state === 'failed') { g.unc.push({ it, n: { ...n, state: 'NEEDS_VERIFICATION', qty: 0, reason: 'UNCONFIRMED' } }); continue; }   // 저장 확인 못 한 입력: 발주 판단 안 함 — 이전 계수로 필요·충분을 말하지 않는다
+      if (n.state === 'NEEDED') g.need.push({ it, n }); else if (n.state === 'SUFFICIENT') g.ok.push({ it, n }); else if (n.state === 'NO_TARGET') g.nt.push({ it, n }); else if (n.state === 'INVALID') g.invalid++;
+      else if (r && r.state === 'saved') g.pending++;   // 방금 저장됨: 서버 판단을 다시 읽는 중
+      else g.unc.push({ it, n }); }
+    return g;
+  }
+  const WHY = { UNCONFIRMED: '저장 확인 못 함 — 위에서 다시 보내기', UNIT_MISMATCH: '기록 단위가 달라 다시 세어야 해요', UNIT_NOT_BAG: '봉지 단위로 다시 세어야 해요', CONFLICT: '기록과 재고가 달라 다시 세어야 해요', BROKEN_CONTINUITY: '센 뒤 기록이 이어지지 않아 다시 세어야 해요', SIMULATION: '시험 기록이 섞여 다시 세어야 해요' };
+  // ── 저장: 한 줄로 세워 차례로 보낸다 (본체의 재조회가 서로의 목록을 덮어쓰지 않게) ──
+  function queue(f) { const p = Z.chain.then(f, f); Z.chain = p.catch(() => {}); return p; }
+  // 입력은 그 날짜·매장·로그인 사용자의 것이다. 셋 중 하나라도 바뀌면 보내지 않는다(어제 입력을 오늘 계수로, 다른 사람의 계수로 만들지 않는다).
+  function save(id, val, alias) {
+    const had = !!counted(id), day = _kstDay(Date.now()), ep = _storeEpoch, seq = ++Z.seq, prev = Z.row[id] || {}, owner = prev.state === 'failed' && prev.typed === val ? prev.user : undefined;
+    const ali = alias === undefined ? !!(prev.state === 'failed' && prev.alias && prev.typed === val) : !!alias;   // [다시 보내기]: 같은 수량이면 같은 alias
+    Z.row[id] = { state: 'saving', typed: val, seq, alias: ali }; paint();
+    return queue(async () => { const mine = () => _storeEpoch === ep && _kstDay(Date.now()) === day && (Z.row[id] || {}).seq === seq;   // 더 새로운 입력·다른 날·다른 매장이면 이 결과를 화면에 쓰지 않는다
+      if (!mine()) return;
+      const it = item(id), user = await _writerUser(); let w;
+      if (!mine()) return;
+      if (owner && user && owner !== user) w = { ok: false, code: 'USER', msg: '다른 사람이 로그인했어요. 다시 세어 입력해 주세요', drop: true };
+      else if (!it) w = { ok: false, code: 'NOT_READ', msg: '재고를 다시 불러온 뒤 [다시 보내기]를 눌러 주세요' };
+      else { try { w = await _sauceCountWrite(it, val, ali ? 'POMODORO' : undefined); } catch (e) { w = { ok: false, code: 'ERROR', msg: '저장하지 못했습니다' }; } }   // v09: PENDING_PLAIN 확인은 같은 품목 저장이 멈춘 뒤 위에서 한다
+      const refuseSay = msg => { for (const e of Z.say) if (e.id === id && !e.refused && (e.seq === seq || (e.seq < seq && e.val === val))) { e.refused = msg; e.ask = true; } };   // [다시 보내기]로 간 같은 말도
+      const ALIAS_NO = '확인 필요 — 서버에서 13번 ‘토마토 소스’ 조건이 맞지 않아 저장하지 않았어요. 품목 이름을 확인하거나 숫자판으로 세어 주세요';
+      // v07: 서버 거절은 "더 새 입력" 확인보다 먼저 이 말에 붙인다. 그 사이 같은 품목을 숫자판으로 저장해도 거절된 말이 그 결과를 넘겨받지 않는다. 왼쪽(Z.row)은 더 새 입력의 것이라 건드리지 않는다.
+      const LANE_NO = '확인 필요 — 13번의 다른 저장이 아직 끝나지 않아 이 말은 보내지 않았어요. 잠시 뒤 다시 말해 주세요';   // v10
+      // v11: 보내지 않은(LANE_BUSY) 저장은 그 말에만 표시한다. 같은 수량의 앞선 말(이미 저장됐을 수 있음)은 건드리지 않는다. [다시 보내기]처럼 그 저장의 말이 없으면 안내 줄에만 쓴다.
+      const laneSay = () => { const own = Z.say.filter(e => e.id === id && e.seq === seq && !e.refused); for (const e of own) { e.refused = LANE_NO; e.ask = true; } if (!own.length) Z.hint = LANE_NO; };
+      if (w.code === 'LANE_BUSY' && !mine()) { laneSay(); return paint(); }
+      if (w.code === 'ALIAS_MISMATCH' && !mine()) { refuseSay(ALIAS_NO); return paint(); }
+      if (!mine()) return;
+      if (w.code === 'ALIAS_MISMATCH' || w.code === 'PENDING_PLAIN' || w.code === 'LANE_BUSY') {   // 서버가 쓰지 않았다: 왼쪽은 확인된 값 그대로, 오른쪽은 확인 요청 (다시 보내기 없음)
+        let msg = w.code === 'PENDING_PLAIN' ? '확인 필요 — 13번에 결과를 모르는 숫자판 저장이 있어요. 왼쪽 [다시 보내기]로 먼저 확인한 뒤 말해 주세요' : w.code === 'LANE_BUSY' ? LANE_NO : '';
+        if (w.code === 'ALIAS_MISMATCH') { let g; try { g = await _invRead(SID); } catch (e) { g = { ok: false }; } if (!mine()) { refuseSay(ALIAS_NO); return paint(); }
+          const c = g && g.ok ? pomoCheck(g.items) : null;
+          msg = c && c.err ? c.err : ALIAS_NO; }
+        if ((w.code === 'PENDING_PLAIN' || w.code === 'LANE_BUSY') && prev.state && prev.state !== 'saving') Z.row[id] = prev; else delete Z.row[id];   // 서버 거절: 이 수량은 다시 보내지 않는다
+        if (w.code === 'LANE_BUSY') laneSay(); else refuseSay(msg); return paint(); }
+      if (w.ok) { Z.row[id] = { state: 'saved', qty: val, at: new Date().toISOString(), seq, alias: ali }; if (had) Z.fixed.add(id); trustSoon(); }
+      else if (w.drop) { delete Z.row[id]; Z.hint = w.msg; }
+      else { const pd = user ? _saucePendGet(user + ':' + SID + ':' + id, id) : null;   // v08: 이 줄이 기다리는 요청 번호 (본체가 결과 모르는 요청으로 남겨 둔 것)
+        Z.row[id] = { state: 'failed', typed: val, code: w.code, msg: w.msg || '저장 결과를 확인하지 못했습니다', seq, user: owner || user || undefined, alias: ali, rid: ali ? (w.rid || null) : pd && pd.body && pd.body.qty === val ? pd.id : null }; if (w.code === 'NO_ANSWER' || w.code === 'READBACK') trustSoon(); }   // v09: '뽀모도로'는 보내기 전에 잡은 자기 요청 번호
+      paint(); });
+  }
+  // 새로고침 뒤: 본체가 남겨 둔 결과 모르는 요청(오늘·이 매장·이 사용자)을 "저장 확인 못 함"으로 되살린다
+  async function restore() { const ep = _storeEpoch, user = await _writerUser(); if (!user || ep !== _storeEpoch) return;
+    for (const it of _items || []) { const p = Z.row[it.item_id] ? null : _saucePendGet(user + ':' + SID + ':' + it.item_id, it.item_id); if (p) Z.row[it.item_id] = { state: 'failed', typed: p.body.qty, code: 'NO_ANSWER', msg: '저장 결과를 확인하지 못했습니다 — 다시 보내도 두 번 기록되지 않습니다', user, alias: p.body.alias === 'POMODORO', rid: p.id }; } }
+  function rollDay() { const d = _kstDay(Date.now()); if (d === Z.day) return false; Z.day = d; Z.row = {}; Z.fixed = new Set(); Z.say = []; Z.buf = ''; Z.active = null; Z.started = false; Z.hint = '날짜가 바뀌어 새로 세요. 어제 입력은 보내지 않았어요'; trustSoon(); return true; }
+  const resendAll = () => { if (rollDay()) return paint(); for (const id of failed()) save(id, Z.row[id].typed); };   // 같은 수량 → 본체가 같은 요청 번호로 다시 보낸다
+  // 결과를 모르는 입력은 "그 요청 번호"의 서버 기록으로만 확정한다. 같은 수량의 다른 기록(이전 계수)은 근거가 아니다.
+  // 조회만 한다(다시 보내지 않는다): 서버에 닿지 않은 요청은 기록 0건으로 "저장 확인 못 함"에 남는다.
+  async function lookup() { const ep = _storeEpoch, sid = SID, user = await _writerUser(); if (!user || ep !== _storeEpoch) return;
+    for (const k of Object.keys(Z.row)) { const id = Number(k), r = Z.row[k];
+      if (r.state !== 'failed' || (r.code !== 'NO_ANSWER' && r.code !== 'READBACK') || (r.user && r.user !== user)) continue;
+      const key = user + ':' + sid + ':' + id, p = _saucePendGet(key, id); if (!p || p.body.qty !== r.typed) continue;
+      if (!r.rid || p.id !== r.rid || (p.body.alias === 'POMODORO') !== !!r.alias) continue;   // v08: 같은 수량이어도 다른 요청(다른 화면의 저장)은 이 줄·이 말의 확인 근거가 아니다
+      let q; try { q = await _invRead(sid, { item_id: id, action_id: p.id }); } catch (e) { continue; }
+      if (_storeEpoch !== ep || Z.row[k] !== r) return;
+      const o = q && q.ok ? q.action : null, it = q && q.ok && q.items.length === 1 ? q.items[0] : null;
+      if (o && o.writer_action_id === p.id && o.item_id === id && o.store_id === Number(sid) && has(o.qty_after) && Number(o.qty_after) === r.typed && o.unit === p.body.unit) {
+        _saucePendSet(key, null);   // 본체와 같은 규칙: 이 요청이 한 건으로 남은 것을 확인했다
+        Z.row[k] = { state: 'saved', qty: r.typed, at: new Date().toISOString(), seq: r.seq, by: p.id };
+        if (it) { const x = item(id); if (x && has(it.current_qty) && Number(it.current_qty) === r.typed) { x.current_qty = Number(it.current_qty); x.unit = it.unit; } } } } }
+  function trustSoon() { clearTimeout(Z.trustTimer); Z.trustTimer = setTimeout(() => queue(trust), 700); }
+  async function trust() {   // 서버의 오늘 기록으로 판단을 다시 읽는다
+    if (!_todayGateOn()) return; Z.trustBusy = true; paint();
+    try { const ep = _storeEpoch;
+      for (let i = 0; i < 4; i++) { const was = _itemTrust; await _loadInventoryTrust(); if (_itemTrust !== was || _storeEpoch !== ep) break; await new Promise(r => setTimeout(r, 500)); }   // 다른 읽기가 겹쳐 이번 판단이 적용되지 않았으면 다시 읽는다
+      if (_invState.status === 'ok') await restore(); } catch (e) { /* 본체가 상태를 남긴다 */ }
+    if (_invState.status === 'ok') await lookup();
+    Z.trustBusy = false; try { _invPaint(); } catch (e) {} paint();
+  }
+  // ── 말로 세기 (오른쪽 입력창) ──
+  // "뽀모도로 5봉 남았어" = 한 품목·지금 센 수량 하나. 숫자판과 같은 save()로 보낸다(같은 요청 번호 규칙·같은 서버 확인).
+  // 알아들은 대로만 저장한다: 품목이 하나로 정해지지 않거나, 단위가 다르거나, 지난 일·추측·주문·변화량이면 보내지 않고 이유만 답한다.
+  // 답변은 그 품목의 저장 상태에서만 만든다: 서버가 확인하기 전에는 "확인 중"이고, "저장됨"은 서버 확인 뒤에만 나온다.
+  const norm = x => String(x || '').replace(/\s+/g, '').replace(/^합성/, '');
+  // "뽀모도로"는 이름 찾기를 하지 않는다: 경기광주점 13번이고 그 등록명이 정확히 '토마토 소스'이며 그 이름을 쓰는 품목이 13번 하나일 때만 13번이다.
+  // 13번 이름이 바뀌었거나, 다른 품목이 '토마토 소스'를 쓰거나, 13번이 없으면 저장하지 않고 확인을 요청한다. 보내기 직전에 서버의 품목 목록으로 한 번 더 확인한다(읽기만).
+  const POMO = { words: ['뽀모도로', '뽀모도로소스'], store: 1, id: 13, name: '토마토 소스' };
+  function pomoCheck(items) { const nm = i => String(i.item_name == null ? '' : i.item_name).trim(), it = items.find(i => i.item_id === POMO.id), same = items.filter(i => nm(i) === POMO.name);
+    if (Number(SID) !== POMO.store) return { err: '뽀모도로는 경기광주점에서만 말로 저장해요 — 저장하지 않았어요' };
+    if (it && nm(it) === POMO.name && same.length === 1) return { it };
+    const why = [!it ? '13번 품목이 목록에 없어요' : nm(it) !== POMO.name ? '13번 등록명이 ‘' + nm(it) + '’예요' : '', same.filter(i => i.item_id !== POMO.id).map(i => '‘토마토 소스’ 이름을 ' + i.item_id + '번(' + (i.unit || '') + ')도 쓰고 있어요').join(', ')].filter(Boolean).join(' · ');
+    return { err: '확인 필요 — 뽀모도로는 13번 ‘토마토 소스’로만 저장해요. ' + why + '. 저장하지 않았어요: 품목 이름을 확인하거나 숫자판으로 세어 주세요', ask: true }; }
+  const UNIT_WORDS = ['봉지', '봉', '개', '팩', '병', '통', '박스', '캔', 'kg', 'g', 'L', 'ml', 'EA'];
+  function findItem(spoken) { const w = norm(spoken); if (!w) return { err: '품목 이름을 말해 주세요' };
+    if (POMO.words.includes(String(spoken).replace(/\s+/g, ''))) { const c = pomoCheck(_items || []); return c.err ? c : { it: c.it, pomo: true }; }
+    const all = list(), exact = all.filter(it => norm(it.item_name) === w); if (exact.length === 1) return { it: exact[0] };
+    const c = all.filter(it => norm(it.item_name).includes(w));
+    if (c.length === 1) return { it: c[0] };
+    return { err: c.length ? '‘' + spoken + '’에 맞는 품목이 ' + c.length + '개예요 (' + c.slice(0, 3).map(i => i.item_name).join(', ') + ') — 이름을 더 정확히 말해 주세요' : '‘' + spoken + '’ 품목을 찾지 못했어요' }; }
+  function parseSay(raw) { const t = String(raw || '').trim(); if (!t) return { err: '' };
+    const cls = _physicalCountClass(t);
+    if (cls === 'ORDER_INTENT') return { err: '주문은 여기서 하지 않아요 — 지금 남은 수량만 말해 주세요' };
+    if (cls === 'CORRECTION') return { err: '기록 수정은 여기서 하지 않아요 — 지금 센 수량만 말해 주세요' };
+    if (cls === 'NOT_COUNT') return { err: '들어온 양·쓴 양은 세기가 아니에요 — 지금 남은 수량만 말해 주세요' };
+    if (cls === 'NOT_CURRENT') return { err: '지난 수량은 저장하지 않아요 — 지금 센 수량을 말해 주세요' };
+    if (cls === 'UNCERTAIN') return { err: '어림한 수량은 저장하지 않아요 — 세어 본 수량을 말해 주세요' };
+    if ((t.match(/\d+(?:\.\d+)?/g) || []).length !== 1) return { err: '한 번에 한 품목, 숫자 하나로 말해 주세요 (예: 뽀모도로 5봉 남았어)' };
+    const m = /^(.*?)\s*(\d+(?:\.\d+)?)\s*(.*)$/.exec(t), name = m[1].replace(/(은|는|이|가|을|를)$/, '').trim(), q = Number(m[2]);
+    if (!Number.isFinite(q) || q < 0 || q > 1000000) return { err: '수량을 알아듣지 못했어요' };
+    const f = findItem(name); if (f.err !== undefined) return { err: f.err, ask: f.ask };
+    const it = f.it, pomo = !!f.pomo, own = _isSauce(it.item_id) ? ['봉지', '봉'] : [String(it.unit || '').trim()].filter(Boolean);
+    let rest = m[3].trim(); const u = own.find(x => rest.startsWith(x));
+    if (u) rest = rest.slice(u.length).trim();
+    else { const other = UNIT_WORDS.find(x => rest.startsWith(x)); if (other) return { err: it.item_name + '은(는) ' + (own[own.length - 1] || unitOf(it)) + ' 단위로 세요 — ‘' + other + '’로는 저장하지 않았어요' }; }
+    if (!/^(남았어요?|남았음|남음|남아\s?있어요?|있어요?|있음|이요|요)?[.!~\s]*$/.test(rest)) return { err: '알아들은 대로만 저장해요 — ‘뽀모도로 5봉 남았어’처럼 말해 주세요' };
+    if (!unitOf(it)) return { err: it.item_name + '은(는) 단위가 없어 저장하지 않았어요' };
+    return { it, q, pomo }; }
+  const refuse = (raw, msg, ask) => { Z.say.unshift({ raw, refused: msg || '무엇을 셌는지 말해 주세요', ask: !!ask }); Z.say.length = Math.min(Z.say.length, 6); paint(); };
+  async function say() { if (rollDay()) return paint(); const box = $('#zkcSayIn'), raw = String((box && box.value) || Z.sayText || '').trim(); if (!raw || Z.sayBusy) return;
+    Z.sayText = ''; if (box) box.value = '';
+    const r = parseSay(raw); if (r.err !== undefined) return refuse(raw, r.err, r.ask);
+    if (r.pomo) {   // 보내기 직전 미리 확인(읽기만, 빠른 안내용). 실제 판정은 저장 요청의 alias를 서버가 쓰기와 같은 트랜잭션에서 한다
+      const ep = _storeEpoch, day = Z.day; Z.sayBusy = true; let g; try { g = await _invRead(SID); } catch (e) { g = { ok: false }; } finally { Z.sayBusy = false; }
+      if (ep !== _storeEpoch || day !== _kstDay(Date.now())) return refuse(raw, '매장이나 날짜가 바뀌어 보내지 않았어요');
+      if (!g.ok) return refuse(raw, '서버에서 품목 이름을 확인하지 못해 저장하지 않았어요 — 다시 말해 주세요');
+      const c = pomoCheck(g.items); if (c.err) return refuse(raw, c.err, true);
+      if (!item(POMO.id) || String(item(POMO.id).item_name).trim() !== POMO.name) return refuse(raw, pomoCheck(_items || []).err || '확인 필요 — 화면의 품목 목록이 서버와 달라요. 다시 불러온 뒤 말해 주세요', true); }
+    const id = r.it.item_id; save(id, r.q, !!r.pomo); Z.say.unshift({ raw, id, val: r.q, seq: Z.seq, ep: _storeEpoch, pomo: !!r.pomo }); Z.say.length = Math.min(Z.say.length, 6); paint(); }
+  function sayState(e) { if (e.refused) return { st: e.ask ? 'ask' : 'no', text: esc(e.refused) };
+    const r = Z.row[e.id], it = item(e.id), u = it ? esc(unitOf(it)) : '', nm = it ? esc(it.item_name) : '';
+    if (!it || e.ep !== _storeEpoch) return { st: 'no', text: '매장이 바뀌어 이 입력은 보내지 않았어요' };
+    if (!r) return { st: 'no', text: esc(Z.hint) || '보내지 않았어요 — 다시 말해 주세요' };
+    const later = Z.say.some(x => x !== e && x.id === e.id && x.seq > e.seq);
+    const mine = r.seq === e.seq || (!later && r.seq > e.seq && (r.state === 'saved' ? r.qty : r.typed) === e.val && (!e.pomo || !!r.alias));   // v07: '뽀모도로' 말은 alias가 실린 자기 저장(또는 그 [다시 보내기])의 결과만   // [다시 보내기]는 같은 수량을 새 순번으로 보낸다
+    if (!mine) return { st: 'old', text: '더 새로 센 수량으로 바뀌었어요' };
+    if (r.state === 'saving') return { st: 'wait', text: nm + ' ' + e.val + u + ' — 서버 확인 중 (왼쪽 수량은 확인 뒤 바뀌어요)' };
+    if (r.state === 'saved') return { st: 'ok', text: '✓ ' + nm + ' ' + e.val + u + ' 저장됨 · 서버 확인 ' + hhmm(r.at) };
+    return { st: 'err', text: nm + ' ' + e.val + u + ' — ' + (r.code === 'NO_ANSWER' || r.code === 'READBACK' ? '저장 확인 못 함' : esc(r.msg)) + ' · 왼쪽 [다시 보내기]' }; }
+  function sayHtml() { const log = Z.say.slice(0, 3).map((e, i) => { const a = sayState(e); return '<div class="zkc-say-a ' + a.st + '" data-zkc-say="' + i + '"><q>' + esc(e.raw) + '</q><span>' + a.text + '</span></div>'; }).join('');
+    return '<div class="zkc-say" id="zkcSay"><div class="zkc-say-in"><input id="zkcSayIn" autocomplete="off" enterkeyhint="send" placeholder="말로 세기: 뽀모도로 5봉 남았어" aria-label="말로 세기"><button id="zkcSayGo">입력</button></div>' + (log ? '<div class="zkc-say-log" id="zkcSayLog">' + log + '</div>' : '') + '</div>'; }
+  // ── 그리기 ──
+  function chip(id) { const s = state(id), c = counted(id), r = Z.row[id] || {}, it = item(id);
+    if (s === 'saving') return `<span class="zkc-chip wait">저장 중 · ${r.typed}${esc(unitOf(it))}</span>`;
+    if (s === 'failed') return `<span class="zkc-chip err">${r.code === 'NO_ANSWER' || r.code === 'READBACK' ? '저장 확인 못 함' : esc(r.msg)} · ${r.typed}${esc(unitOf(it))}</span>`;
+    return c ? `<span class="zkc-chip ok">✓ 저장됨 ${hhmm(c.at)}${Z.fixed.has(id) ? ' · 고침' : ''}</span>` : '<span class="zkc-chip no">아직 안 셈</span>'; }
+  function rowHtml(id) { const it = item(id), s = state(id), r = Z.row[id] || {}, c = counted(id), q = c ? c.qty : null;   // 왼쪽 수량은 서버가 확인한 값만 (보내는 중·확인 못 한 수는 칩에만)
+    return `<div class="zkc-row ${Z.active === id ? 'active' : ''} ${s === 'failed' ? 'failed' : ''}" id="zkc_r_${id}" data-zkc-row="${id}"><div class="zkc-nm"><b>${esc(it.item_name)}</b><small>${was(it)}</small> ${chip(id)}</div>${s === 'failed' ? `<button class="zkc-retry" data-zkc-retry="${id}">다시 보내기</button>` : `<div class="zkc-q ${q === null ? 'none' : ''}">${q === null ? '–' : q + `<small>${esc(unitOf(it))}</small>`}</div>`}</div>`; }
+  function padHtml() { const id = Z.active, it = id === null ? null : item(id);
+    if (!it) { const t = tally(); return `<div class="zkc-pad" id="zkcPad"><div class="zkc-disp"><div class="zkc-who">${t.total && t.done >= t.total ? '목표 있는 품목을 모두 셌어요' : '셀 품목을 눌러 주세요'}<small>${esc(Z.hint) || '품목을 누르면 숫자판이 열립니다'}</small></div></div>${wide() ? '' : '<button class="zkc-wide" data-zkc-view="order">발주 확인</button>'}</div>`; }
+    const c = counted(id), sv = sameValue(it), u = esc(unitOf(it));
+    return `<div class="zkc-pad" id="zkcPad"><div class="zkc-disp"><div class="zkc-who">${esc(it.item_name)}<small>${c ? `오늘 ${c.qty}${u}로 저장됨 — 고치려면 새 수량` : was(it)}${Z.hint ? ' · ' + esc(Z.hint) : ''}</small></div><div class="zkc-val ${Z.buf === '' ? 'empty' : ''}" id="zkcVal">${Z.buf === '' ? '–' : esc(Z.buf)}</div><div>${u || '<span style="color:#c9291c;font-size:12px">단위 없음</span>'}</div></div>
+    <div class="zkc-keys">${[1, 2, 3].map(k => `<button data-zkc-k="${k}">${k}</button>`).join('')}<button class="fn" data-zkc-k="back" aria-label="지우기">⌫</button>${[4, 5, 6].map(k => `<button data-zkc-k="${k}">${k}</button>`).join('')}<button class="fn" data-zkc-k="same" ${sv === null ? 'disabled' : ''}>${sv === null ? '그대로' : '그대로 ' + sv}</button>${[7, 8, 9].map(k => `<button data-zkc-k="${k}">${k}</button>`).join('')}<button class="save" data-zkc-k="save">저장<br>다음</button><button class="fn" data-zkc-k=".">.</button><button data-zkc-k="0">0</button><button class="fn" data-zkc-k="skip">건너뛰기</button></div></div>`; }
+  function orderHtml(compact) { const g = groups(), f = failed(), u = it => esc(unitOf(it)), z = q => q === 0 ? '<span class="zkc-zero">0 확인</span>' : '';
+    const why = n => WHY[n.reason] || (n.state === 'UNKNOWN' ? '재고 기록 없음' : '오늘 센 기록 없음');
+    return `<div class="zkc-note">오늘 로그인해서 센 수량만으로 판단합니다 · 이미 주문한 양은 빼지 않습니다 · 주문은 하지 않습니다${saving() ? ' · 저장 중 ' + saving() + '건' : ''}${g.pending || Z.trustBusy ? ' · 판단 다시 읽는 중' : ''}</div>
+    ${f.length ? `<div class="zkc-sec bad" id="zkcSecBad"><h3><span class="n">${f.length}</span> 저장 확인 못 함 <small>아래 판단에 들어가지 않았어요</small></h3>${f.map(id => `<div class="zkc-it"><div class="zkc-nm">${esc(item(id).item_name)}<small>입력한 수량 ${Z.row[id].typed}${u(item(id))} · ${esc(Z.row[id].msg)}</small></div><button class="zkc-retry" data-zkc-retry="${id}">다시 보내기</button></div>`).join('')}</div>` : ''}
+    <div class="zkc-sec need" id="zkcSecNeed"><h3><span class="n">${g.need.length}</span> 발주 필요 <small>목표 − 오늘 센 수량</small></h3>${g.need.map(({ it, n }) => `<div class="zkc-it" data-zkc-need="${it.item_id}"><div class="zkc-nm">${esc(it.item_name)}${z(n.current)}<small>센 수량 ${n.current}${esc(n.unit)} · 목표 ${n.target}${esc(n.unit)}${today(it.item_id) ? ' · ' + hhmm(today(it.item_id).lastPhysicalCountAt) : ''}</small></div><div class="zkc-big">${n.qty}${esc(n.unit)}</div></div>`).join('') || '<div class="zkc-names">오늘 센 품목 중 발주가 필요한 것은 없어요</div>'}</div>
+    <div class="zkc-sec unc" id="zkcSecUnc"><h3><span class="n">${g.unc.length}</span> 아직 안 셈 <small>발주 판단 안 함 (0이라는 뜻이 아님)</small>${g.unc.length ? `<button class="zkc-link" data-zkc-goto="${g.unc[0].it.item_id}">이어서 세기</button>` : ''}</h3>${compact ? `<div class="zkc-names">${g.unc.map(({ it }) => esc(it.item_name)).join(' · ')}</div>` : g.unc.map(({ it, n }) => `<div class="zkc-it" data-zkc-unc="${it.item_id}"><div class="zkc-nm">${esc(it.item_name)}<small>${why(n)}${known(it) ? ` · 기록 ${Number(it.current_qty)}${esc(String(it.unit || ''))}` : ''} · 목표 ${n.target}${u(it)}</small></div><button class="zkc-link" style="color:#b4530a" data-zkc-goto="${it.item_id}">세기</button></div>`).join('')}</div>
+    <div class="zkc-sec ok" id="zkcSecOk"><h3><span class="n">${g.ok.length}</span> 충분 <small>오늘 센 수량 ≥ 목표</small></h3>${g.ok.map(({ it, n }) => `<div class="zkc-it"><div class="zkc-nm">${esc(it.item_name)}<small>센 수량 ${n.current}${esc(n.unit)} · 목표 ${n.target}${esc(n.unit)}</small></div></div>`).join('')}</div>
+    <div class="zkc-sec nt" id="zkcSecNt"><h3><span class="n">${g.nt.length}</span> 목표 미설정 <small>발주 계산 안 함${g.invalid ? ' · 기록 오류 ' + g.invalid + '개 제외' : ''}</small></h3><div class="zkc-names">${g.nt.map(({ it }) => { const c = counted(it.item_id); return esc(it.item_name) + (c ? ` <b style="color:var(--text)">${c.qty}${u(it)}</b>${z(c.qty)}` : ''); }).join(' · ')}</div></div>`; }
+  function advance(from) { const l = shown().filter(i => Z.showAll || hasTarget(item(i))), i = l.indexOf(from), nx = l.slice(i + 1).concat(l.slice(0, Math.max(i, 0))).find(x => !counted(x) && !Z.row[x]); Z.active = nx === undefined ? null : nx; Z.buf = ''; }
+  function key(k) { if (rollDay()) return paint(); const id = Z.active, it = id === null ? null : item(id); if (!it) return; Z.hint = '';
+    if (k === 'back') Z.buf = Z.buf.slice(0, -1); else if (k === 'skip') advance(id);
+    else if (k === 'same') { const v = sameValue(it); if (v === null) return; advance(id); save(id, v); return; }
+    else if (k === 'save') { if (Z.buf === '' || !/^\d+(\.\d+)?$/.test(Z.buf)) { Z.hint = '수량이 비어 있어 저장하지 않았어요 — 하나도 없으면 0을 누르세요'; return paint(); } const v = Number(Z.buf); advance(id); save(id, v); return; }
+    else if (k === '.') { if (!Z.buf.includes('.')) Z.buf += Z.buf === '' ? '0.' : '.'; } else if (Z.buf.replace('.', '').length < 6) Z.buf = (Z.buf === '0' ? '' : Z.buf) + k;
+    paint(); }
+  function size() { const t = tab(), h = document.querySelector('.hdr'); if (t && h) t.style.height = Math.max(240, window.innerHeight - Math.round(h.getBoundingClientRect().bottom)) + 'px'; }
+  function paint() { const t = tab(); if (!t || !on()) return; size(); rollDay();
+    if (Z.epoch !== _storeEpoch) { Z.epoch = _storeEpoch; Z.row = {}; Z.fixed = new Set(); Z.active = null; Z.buf = ''; Z.view = 'count'; Z.say = []; }   // 매장이 바뀌면 이전 매장의 입력을 넘기지 않는다
+    const store = (typeof _stores !== 'undefined' && _stores.find(s => s.store_id === SID) || {}).store_name || '';
+    if (!_todayGateOn()) { t.innerHTML = `<div class="zkc-state"><div class="need-note">이 매장은 [재고] 탭의 재고 점검을 사용합니다.</div></div>`; return; }
+    if (_invState.status !== 'ok' || !(_items || []).length) { t.innerHTML = `<div class="zkc-top"><div class="zkc-store">${esc(store)} · 오늘 재고 세기</div></div><div class="zkc-state" id="zkcState">${_invState.status === 'ok' ? '<div class="need-note warn">품목을 받지 못했어요 <button class="need-check-btn" onclick="refreshItems().then(_invPaint)">다시 확인</button></div>' : _invNoteHtml()}${failed().length || Object.keys(Z.row).length ? '<div class="zkc-note">입력해 둔 수량은 이 화면에 남아 있어요. 다시 불러온 뒤 [다시 보내기]를 누르면 됩니다.</div>' : ''}</div>`; return; }
+    if (Z.active !== null && !item(Z.active)) Z.active = null;
+    if (Z.active === null && !Z.started) { Z.started = true; advance(-1); }
+    const ty = tally(), f = failed(), g = groups(), ids = shown(), rest = list().filter(i => !hasTarget(i)).length, sl = ($('#zkcList') || {}).scrollTop || 0, so = ($('#zkcOrder') || {}).scrollTop || 0, w = wide();
+    const sf = document.activeElement && document.activeElement.id === 'zkcSayIn' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+    const listPane = `<div class="zkc-pane" id="zkcPaneCount">${w ? '' : sayHtml()}<div class="zkc-list" id="zkcList">${ids.map(rowHtml).join('')}<button class="zkc-more" id="zkcMore">${Z.showAll ? '목표 있는 품목만 보기' : `목표 없는 품목 ${rest}개도 세기`}</button></div>${w ? '' : padHtml()}</div>`, orderPane = `<div class="zkc-pane" id="zkcPaneOrder">${w ? sayHtml() : ''}<div class="zkc-order" id="zkcOrder">${orderHtml(w)}</div>${w ? padHtml() : ''}</div>`;
+    t.innerHTML = `<div class="zkc-top"><div class="zkc-store">${esc(store)} · 오늘 재고 세기<small>로그인 계수 · 품목마다 바로 저장</small></div>${w ? '' : `<div class="zkc-seg"><button data-zkc-view="count" class="${Z.view === 'count' ? 'on' : ''}">세기 ${ty.done}/${ty.total}</button><button data-zkc-view="order" class="${Z.view === 'order' ? 'on' : ''}">발주 확인 · 필요 ${g.need.length}</button></div>`}</div>
+    <div class="zkc-strip" id="zkcStrip" ${!w && !saving() && !f.length ? 'style="display:none"' : ''}><span>목표 있는 품목 <b>${ty.done}</b>/${ty.total} 저장됨</span>${saving() ? `<span class="zkc-chip wait">저장 중 ${saving()}</span>` : ''}${f.length ? `<button class="zkc-bad" id="zkcResend">저장 확인 못 함 ${f.length} · 다시 보내기</button>` : ''}</div>
+    <div class="zkc-cols">${w ? listPane + orderPane : Z.view === 'count' ? listPane : orderPane}</div>`;
+    const si = $('#zkcSayIn'); if (si) { si.value = Z.sayText; if (sf) { si.focus({ preventScroll: true }); try { si.setSelectionRange(sf[0], sf[1]); } catch (e) {} } }   // 다시 그려도 쓰던 글과 커서를 지킨다
+    const bl = $('#zkcList'), bo = $('#zkcOrder'); if (bo) bo.scrollTop = so;
+    if (bl) { bl.scrollTop = sl; const a = $('#zkc_r_' + Z.active); if (a) { const r = a.getBoundingClientRect(), c = bl.getBoundingClientRect(); if (r.top < c.top || r.bottom > c.bottom) a.scrollIntoView({ block: 'center' }); } }
+  }
+  function click(e) { const q = s => e.target.closest(s); let x;
+    if ((x = q('[data-zkc-retry]'))) { if (rollDay()) return paint(); const id = Number(x.dataset.zkcRetry); if (Z.row[id]) save(id, Z.row[id].typed); return; }
+    if (q('#zkcResend')) return resendAll();
+    if (q('#zkcSayGo')) return say();
+    if (q('#zkcSay')) return;
+    if ((x = q('[data-zkc-k]'))) return key(x.dataset.zkcK);
+    if ((x = q('[data-zkc-view]'))) { Z.view = x.dataset.zkcView; if (Z.view === 'order') { clearTimeout(Z.trustTimer); queue(trust); } return paint(); }
+    if ((x = q('[data-zkc-goto]'))) { Z.view = 'count'; Z.active = Number(x.dataset.zkcGoto); Z.buf = ''; Z.hint = ''; return paint(); }
+    if (q('#zkcMore')) { Z.showAll = !Z.showAll; return paint(); }
+    if ((x = q('[data-zkc-row]'))) { Z.active = Number(x.dataset.zkcRow); Z.buf = ''; Z.hint = ''; return paint(); }
+  }
+  async function open(btn) { const b = btn || $('.zkc-nav'); if (!b || !tab()) return; await switchTab('count', b); paint();
+    if (_todayGateOn() && !Z.loading) { Z.loading = true; try { await queue(trust); } finally { Z.loading = false; } } }
+  function boot() { const t = tab(), nav = $('.zkc-nav'); if (!t || !nav) return; t.addEventListener('click', click);
+    t.addEventListener('input', e => { if (e.target && e.target.id === 'zkcSayIn') Z.sayText = e.target.value; });
+    t.addEventListener('keydown', e => { if (e.target && e.target.id === 'zkcSayIn' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); say(); } });
+    new MutationObserver(() => { document.body.classList.toggle('zkc-on', on()); if (on()) paint(); }).observe(t, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', () => paint()); window.addEventListener('hashchange', () => { if (location.hash === '#count' && !on() && !nav.hidden) open(nav); });
+    let first = true; setInterval(() => { if (SID === null) return; const gate = _todayGateOn(); nav.hidden = !gate;
+      if (first) { first = false; if (gate && (BOOT_HASH === '' || BOOT_HASH === '#' || BOOT_HASH === '#count')) open(nav); return; }   // 주소에 다른 화면이 적혀 있지 않으면 세는 화면으로 시작
+      if (!on()) return; if (_kstDay(Date.now()) !== Z.day) return paint(); if (!gate) { const h = [...document.querySelectorAll('.nav')].find(x => x.textContent.trim() === '홈'); if (h) switchTab('input', h); return; }
+      if (Z.epoch !== _storeEpoch || Z.seen !== _invState.status + ':' + (_items || []).length) { Z.seen = _invState.status + ':' + (_items || []).length; paint(); } }, 300);
+  }
+  // [재고] 탭 재고 점검(경기광주점): 기록과 같은 수(0 위에 0)를 직접 입력해도 센 수량이다. 본체는 값이 바뀌지 않으면 쓰지 않으므로,
+  // 입력이 있었고 값이 기록과 같을 때만 본체의 [그대로 맞음] 저장(_countModeSave(…, true))을 부른다. 손대기만 했거나 Esc로 취소했거나 비웠으면 아무것도 하지 않는다.
+  const qtyBox = e => e.target && e.target.classList && e.target.classList.contains('inv-qty') ? e.target : null;
+  document.addEventListener('focusin', e => { const el = qtyBox(e); if (el) delete el.dataset.zkcTyped; }, true);
+  document.addEventListener('input', e => { const el = qtyBox(e); if (el) el.dataset.zkcTyped = 'v:' + el.value; }, true);   // 마지막으로 입력된 값 (비우면 빈 값)
+  document.addEventListener('keydown', e => { const el = qtyBox(e); if (el && e.key === 'Escape') delete el.dataset.zkcTyped; }, true);
+  document.addEventListener('focusout', e => { const el = qtyBox(e); if (!el) return; const typed = el.dataset.zkcTyped; delete el.dataset.zkcTyped;
+    if (typed && typed !== 'v:' && typed === 'v:' + el.defaultValue && _countMode && _todayGateOn() && el.value === el.defaultValue) _countModeSave(Number(el.dataset.id), el, true); });   // 비운 칸을 본체가 기록값으로 되돌린 것은 입력이 아니다
+  window.zkCount = { open, paint, state: Z };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
 </script>
 <div id="srOverlay" class="sr-ov"><div class="sr-hd"><span class="logo">ZeroKitchen</span><span class="store-nm">거래처</span><button class="x" onclick="_srClose()">닫기</button></div>
 <div class="sr-body"><div class="sr-wrap" id="srApp"></div></div></div>
