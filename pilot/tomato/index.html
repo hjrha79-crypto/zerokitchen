@@ -7434,7 +7434,7 @@ function _receiveItemHtml(r) {
 // 이 앱은 Core 함수를 직접 부르지 않고 actor·권한·매장·확인 등급을 보내지 않는다 — 서버가 로그인 사용자에서 정한다.
 // 데이터 읽기(db)는 지금처럼 공개 키(anon) 그대로이고, 로그인 세션은 별도 클라이언트(_authClient)에만 있다.
 const _WRITER_API = 'hw-v1';
-const _WRITER_URL = `${SUPABASE_URL}/functions/v1/pilot-tomato-writer/web`;   // v16 시범 주소: 경기광주점 토마토 소스 전용 서버 문
+const _WRITER_URL = `${SUPABASE_URL}/functions/v1/pilot-tomato-writer/web`;   // v17 시범 주소: 경기광주점 등록 품목 재고 세기 전용 서버 문
 const _WRITER_PENDING_KEY = 'zk_writer_pending_v1';
 let _authDb = null;
 function _authClient() {
@@ -12699,9 +12699,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
   // ── 저장: 한 줄로 세워 차례로 보낸다 (본체의 재조회가 서로의 목록을 덮어쓰지 않게) ──
   function queue(f) { const p = Z.chain.then(f, f); Z.chain = p.catch(() => {}); return p; }
   // 입력은 그 날짜·매장·로그인 사용자의 것이다. 셋 중 하나라도 바뀌면 보내지 않는다(어제 입력을 오늘 계수로, 다른 사람의 계수로 만들지 않는다).
-  // v16 시범: 이 화면은 경기광주점 토마토 소스(13번)만 저장한다. 서버(pilot-tomato-writer + 별칭 확인 함수)가 따로 확인하고, 여기서는 다른 품목을 아예 보내지 않는다.
-  const PILOT_ITEM = 13, PILOT_MSG = '이 시범 주소에서는 경기광주점 토마토 소스만 저장해요 — 다른 품목은 기존 세기 화면(공용 주소)에서 세어 주세요. 저장하지 않았어요';
-  function save(id, val, alias) { if (Number(id) !== PILOT_ITEM) { Z.hint = PILOT_MSG; paint(); return Promise.resolve(); }
+  function save(id, val, alias) {
     const had = !!counted(id), day = _kstDay(Date.now()), ep = _storeEpoch, seq = ++Z.seq, prev = Z.row[id] || {}, owner = prev.state === 'failed' && prev.typed === val ? prev.user : undefined;
     const ali = alias === undefined ? !!(prev.state === 'failed' && prev.alias && prev.typed === val) : !!alias;   // [다시 보내기]: 같은 수량이면 같은 alias
     Z.row[id] = { state: 'saving', typed: val, seq, alias: ali }; paint();
@@ -12805,7 +12803,6 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (cls === 'UNCERTAIN') return { err: '어림한 수량은 저장하지 않아요 — 세어 본 수량을 말해 주세요' };
     const nums = (t.match(/\d+(?:\.\d+)?/g) || []).length;
     if (nums === 0) { const nm = t.replace(/[.?!~\s]+$/, '').replace(/\s*(몇\s*\S*\s*)?(남았어요?|남았음|남음|남아\s?있어요?|있어요?|있음)$/, '').replace(/(은|는|이|가|을|를)$/, '').trim(), f = nm ? findItem(nm) : { err: '' };   // v12: 품목은 알겠고 수량만 없으면 수량 하나만 묻는다
-      if (f.err === undefined && f.it.item_id !== PILOT_ITEM) return { err: PILOT_MSG };   // v16 시범
       if (f.err === undefined) { const it = f.it; return { err: it.item_name + ' 몇 ' + (unitOf(it) || '개') + ' 남았나요?', ask: true, pend: { kind: 'qty', prefix: nm } }; } }
     if (nums !== 1) return { err: '한 번에 한 품목, 숫자 하나로 말해 주세요 (예: 뽀모도로 5봉 남았어)' };
     const m = /^(.*?)\s*(\d+(?:\.\d+)?)\s*(.*)$/.exec(t), name = m[1].replace(/(은|는|이|가|을|를)$/, '').trim(), q = Number(m[2]);
@@ -12814,7 +12811,6 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
       if (f.cands && f.cands.length > 1 && f.cands.length <= 6) return { err: '‘' + name + '’에 맞는 품목이 ' + f.cands.length + '개예요. 어느 품목인가요?', ask: true, cands: f.cands, pend: { kind: 'name', tail } };
       if (f.none && name) return { err: '‘' + name + '’ 품목을 찾지 못했어요. 어느 품목인가요? 이름을 다시 말해 주세요', ask: true, pend: { kind: 'name', tail } };
       return { err: f.err, ask: f.ask }; }
-    if (f.it.item_id !== PILOT_ITEM) return { err: PILOT_MSG };   // v16 시범
     const it = f.it, pomo = !!f.pomo, own = _isSauce(it.item_id) ? ['봉지', '봉'] : [String(it.unit || '').trim()].filter(Boolean);
     let rest = m[3].trim(); const u = own.find(x => rest.startsWith(x));
     if (u) rest = rest.slice(u.length).trim();
@@ -12937,7 +12933,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     return ids.length ? `<div class="zkr-sec need fold" id="zkaFNeed"><h3>앞서 보낸 요청 확인 <span>${ids.length}</span></h3>${needRowsHtml(ids)}</div>` : ''; }
   function agentPaint(t, store) { const w = wide(), g = groups(), lg = ($('#zkcSayLog') || {}).scrollTop || 0;
     const sf = document.activeElement && document.activeElement.id === 'zkcSayIn' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-    const hello = `<div class="zka-hello" id="zkaHello"><b>무엇을 셌나요?</b><span><em class="zka-pilot">시범 · 토마토 소스만 저장</em> 아래 입력창에 한 품목씩 말하거나 써 주세요 — 예: ‘뽀모도로 5봉 남았어’. 서버가 기록을 확인하면 ‘저장됨’이라고 알려 드려요.</span><i>↓ 여기에 말하기</i></div>`;
+    const hello = `<div class="zka-hello" id="zkaHello"><b>무엇을 셌나요?</b><span><em class="zka-pilot">시범 · 경기광주점 등록 품목 저장</em> 아래 입력창에 한 품목씩 말하거나 써 주세요 — 예: ‘뽀모도로 5봉 남았어’. 서버가 기록을 확인하면 ‘저장됨’이라고 알려 드려요.</span><i>↓ 여기에 말하기</i></div>`;
     const log = `<div class="zka-log" id="zkcSayLog">${Z.say.map(bubbleHtml).join('') || hello}</div>`;
     if (w) t.innerHTML = `<div class="zka wide"><div class="zka-left zkr" id="zkaLeft"><div class="zka-h">${esc(store)} · 실시간 결과</div>${resultsHtml(g)}${drawerHtml(g)}</div><div class="zka-chat"><div class="zka-h">제로키친 <small>재고를 말하면 기록하고 확인해요</small></div>${log}${inputHtml(false)}</div></div>`;
     else t.innerHTML = `<div class="zka folded"><div class="zka-h">${esc(store)} · 제로키친 <button class="zka-link" data-zka-menu aria-expanded="${!!Z.menu}">목록 ▾</button></div>${Z.menu ? `<div class="zka-menu" id="zkaMenu"><button data-zka-mode="table">전체 재고 목록</button><button data-zka-drawer="pad">숫자판</button><button data-zka-drawer="nt">목표 미설정 ${g.nt.length}</button><button data-zka-order>발주 확인</button></div>` : ''}${log}${drawerHtml(g)}${foldNeedHtml()}${inputHtml(true)}</div>`;
@@ -12976,7 +12972,6 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     <div class="zkc-sec nt" id="zkcSecNt"><h3><span class="n">${g.nt.length}</span> 목표 미설정 <small>발주 계산 안 함${g.invalid ? ' · 기록 오류 ' + g.invalid + '개 제외' : ''}</small></h3><div class="zkc-names">${g.nt.map(({ it }) => { const c = counted(it.item_id); return esc(it.item_name) + (c ? ` <b style="color:var(--text)">${c.qty}${u(it)}</b>${z(c.qty)}` : ''); }).join(' · ')}</div></div>`; }
   function advance(from) { const l = shown().filter(i => Z.showAll || hasTarget(item(i))), i = l.indexOf(from), nx = l.slice(i + 1).concat(l.slice(0, Math.max(i, 0))).find(x => !counted(x) && !Z.row[x]); Z.active = nx === undefined ? null : nx; Z.buf = ''; }
   function key(k) { if (rollDay()) return paint(); const id = Z.active, it = id === null ? null : item(id); if (!it) return; Z.hint = '';
-    if ((k === 'save' || k === 'same') && id !== PILOT_ITEM) { Z.hint = PILOT_MSG; return paint(); }   // v16 시범: 숫자판도 13번만
     if (k === 'back') Z.buf = Z.buf.slice(0, -1); else if (k === 'skip') advance(id);
     else if (k === 'same') { const v = sameValue(it); if (v === null) return; advance(id); save(id, v); padSay(id, v); return; }
     else if (k === 'save') { if (Z.buf === '' || !/^\d+(\.\d+)?$/.test(Z.buf)) { Z.hint = '수량이 비어 있어 저장하지 않았어요 — 하나도 없으면 0을 누르세요'; return paint(); } const v = Number(Z.buf); advance(id); save(id, v); padSay(id, v); return; }
