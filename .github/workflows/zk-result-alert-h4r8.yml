@@ -1,0 +1,36 @@
+name: ZeroKitchen result notification test H4R8
+on:
+  push:
+    branches:
+      - zk19-claude-smoke-k7m4-runner
+    paths:
+      - .github/workflows/zk-result-alert-h4r8.yml
+permissions: {}
+jobs:
+  send:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Deliver one marked Slack thread reply
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{ secrets.ZK_SLACK_TEST_WEBHOOK }}
+        run: |
+          set -eu
+          if ! [[ "${ZK_SLACK_TEST_WEBHOOK:-}" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]; then
+            echo "Webhook secret missing or not a Slack Incoming Webhook."
+            exit 1
+          fi
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data '{"thread_ts":"1796732326.405669","text":"[완료 알림·회수 시험] ZeroKitchen PR #1 검증 완료 · PASS\n변경 파일 1개: docs/zk19-claude-smoke-k7m4.txt\n확인 결과: 합성 재고 예시 3 + 5 + 3 = 11. Head SHA: cd414cca7c5fbda3d630ca404565c3da8fb229f7.\n범위: 시험용 PR의 읽기 전용 검증. <https://github.com/hjrha79-crypto/zerokitchen/pull/1|PR #1>\n시험 표식: ZK-RESULT-ALERT-261208-H4R8","unfurl_links":false,"unfurl_media":false}')"; then
+            echo "Slack delivery outcome uncertain. Inspect the thread before any retry."
+            exit 1
+          fi
+          code="$(cat "$response")"
+          if [[ "$status" == "200" && "$code" == "ok" ]]; then
+            echo "Slack accepted the one-time thread reply."
+          else
+            echo "Slack rejected the message (HTTP $status)."
+            exit 1
+          fi
