@@ -1,0 +1,36 @@
+name: ZeroKitchen Slack sender test B6N4
+on:
+  push:
+    branches:
+      - zk19-claude-smoke-k7m4-runner
+    paths:
+      - .github/workflows/zk-slack-return-app-b6n4.yml
+permissions: {}
+jobs:
+  send:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Deliver one marked Slack thread reply
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{ secrets.ZK_SLACK_TEST_WEBHOOK }}
+        run: |
+          set -eu
+          if ! [[ "${ZK_SLACK_TEST_WEBHOOK:-}" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]; then
+            echo "Webhook secret missing or not a Slack Incoming Webhook."
+            exit 1
+          fi
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data '{"thread_ts":"1796732326.405669","text":"ZK-SLACK-RETURN-261208-APP-B6N4"}')"; then
+            echo "Slack delivery outcome uncertain. Inspect the thread before any retry."
+            exit 1
+          fi
+          code="$(cat "$response")"
+          if [[ "$status" == "200" && "$code" == "ok" ]]; then
+            echo "Slack accepted the one-time thread reply."
+          else
+            echo "Slack rejected the message (HTTP $status)."
+            exit 1
+          fi
