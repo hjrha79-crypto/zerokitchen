@@ -1,0 +1,167 @@
+name: ZeroKitchen pilot dialogue P5D8
+on:
+  push:
+    branches: [zk-claude-codex-runner-m8v2]
+    paths:
+      - .github/workflows/zk-pilot-dialogue-p5d8.yml
+      - docs/zk-pilot-dialogue-verdict-p5d8.json
+permissions: {}
+env:
+  FIXTURE_SEED: b709efd97067b7bff543fd234ed112f50c9cb771
+  FIXTURE_BLOB: e366ddd5233fdda4d18afd6c092a0df8d109b8f1
+  FIXTURE_SHA256: e3ff1962ef5572a8924d8135cec3cf10e4ac1c3adf06e5270dff8660ded14366
+jobs:
+  edit:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Start isolated Claude pilot dialogue repair P5D8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Install pinned Claude Code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$RUNNER_TEMP/zk-claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+      - name: Claude Code edits the pilot dialogue
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{secrets.CLAUDE_CODE_OAUTH_TOKEN}}
+          DISABLE_AUTOUPDATER: "1"
+          DISABLE_NONESSENTIAL_MODEL_CALLS: "1"
+        run: |
+          set -euo pipefail
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          mkdir -p "$RUNNER_TEMP/zk-edit"
+          cd "$RUNNER_TEMP/zk-edit"
+          curl -fsS --proto '=https' --max-time 25 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$FIXTURE_SEED/pilot/tomato/index.html" --output index.html
+          printf '%s  index.html\n' "$FIXTURE_SHA256" | sha256sum --check
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/zk-claude-config"
+          cat > "$RUNNER_TEMP/zk-prompt.txt" <<'TASK'
+          Fix one reproducible ZeroKitchen v19 pilot dialogue defect in index.html. The relevant existing code is around lines 12819–12875, specifically parseSay and async say.
+          In agent mode, if a quantity-free input such as “까르보” matches 2–6 items, display the existing candidate buttons (the same cands/pend flow as a numbered ambiguous utterance) and ask which item first. If the user types a valid candidate or picks its ID through Z.pickId, ask just for quantity with the selected item's name and unit. Reuse the existing qty pending flow and bind its selected item by item_id. When the next answer begins with a numeric or normalized Korean quantity, use that exact live item when parsing the quantity, including two items sharing the same displayed name. If the selected item is no longer present, reject without saving. Do not retry using a different item.
+          Before candidate selection and a valid quantity there are zero calls to save. Reject a non-candidate item and keep the candidate question alive. Preserve existing numbered ambiguity, known item without quantity, stale pending guards, order refusal, unit review, and save/commit confirmation rules. This change must stay inside parseSay and async say. Edit only index.html and preserve encoding, layout, and line endings. Apply the edit now.
+          TASK
+          if ! "$RUNNER_TEMP/zk-claude/bin/claude" --print \
+            --model sonnet --permission-mode acceptEdits --output-format json --max-turns 15 \
+            --no-session-persistence --tools 'Read,Edit,Grep' --allowedTools 'Read,Edit,Grep' \
+            --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+            < "$RUNNER_TEMP/zk-prompt.txt" > "$RUNNER_TEMP/zk-claude-response.json" 2> "$RUNNER_TEMP/zk-claude-error.txt"; then
+            if grep -Eiq '401|403|authentication|unauthorized|not logged in|oauth' "$RUNNER_TEMP"/zk-claude-{response.json,error.txt}; then
+              echo "::error::Claude Code authentication failed."
+            else
+              echo "::error::Claude Code did not finish the scoped edit."
+            fi
+            exit 1
+          fi
+          jq -e 'select(.is_error == false and .subtype == "success")' "$RUNNER_TEMP/zk-claude-response.json" >/dev/null
+          if printf '%s  index.html\n' "$FIXTURE_SHA256" | sha256sum --check --status; then
+            echo "::error::Claude Code did not modify the pilot file."
+            exit 1
+          fi
+          sha256sum index.html
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pilot-edit-p5d8
+          path: ${{runner.temp}}/zk-edit/index.html
+          if-no-files-found: error
+          retention-days: 3
+  audit:
+    needs: edit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pilot-edit-p5d8
+          path: ${{runner.temp}}/zk-audit
+      - name: Reproduce baseline and test candidate in a separate job
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zk-audit"
+          source="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$FIXTURE_SEED"
+          curl -fsS --proto '=https' --max-time 25 "$source/pilot/tomato/index.html" --output baseline.html
+          printf '%s  baseline.html\n' "$FIXTURE_SHA256" | sha256sum --check
+          curl -fsS --proto '=https' --max-time 25 "$source/docs/zk-pilot-dialog-regression-p5d8.cjs" --output regression.cjs
+          node - <<'CHECK_SCOPE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const masked = text => {
+            for (const [start, end] of [['  function parseSay(raw, force)', '  const push ='], ['  async function say()', '  const CONF_YES =']]) {
+              const left = text.indexOf(start), right = text.indexOf(end, left);
+              assert(left !== -1 && right > left);
+              text = text.slice(0, left) + start + '\n' + text.slice(right);
+            }
+            return text;
+          };
+          const base = fs.readFileSync('baseline.html', 'utf8');
+          const candidate = fs.readFileSync('index.html', 'utf8');
+          assert.notEqual(candidate, base);
+          assert.equal(masked(candidate), masked(base), 'Changes outside parseSay/say');
+          CHECK_SCOPE
+          node regression.cjs baseline.html baseline
+          if node regression.cjs index.html candidate; then
+            echo P5D8_REGRESSION=PASS
+          else
+            echo P5D8_REGRESSION=FAIL
+          fi
+          printf 'P5D8_CANDIDATE_SHA256=%s\n' "$(sha256sum index.html | cut -d' ' -f1)"
+  publish:
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pilot-edit-p5d8
+          path: ${{runner.temp}}/zk-publish
+      - name: Commit Claude Code patch to the isolated draft PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          set -euo pipefail
+          branch=zk-pilot-dialog-candidate-p5d8
+          endpoint="repos/$GITHUB_REPOSITORY/contents/pilot/tomato/index.html"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)" == "$FIXTURE_SEED" ]]
+          [[ "$(gh api "$endpoint?ref=$FIXTURE_SEED" --jq .sha)" == "$FIXTURE_BLOB" ]]
+          base64 -w0 "$RUNNER_TEMP/zk-publish/index.html" > "$RUNNER_TEMP/zk-pilot-b64"
+          jq -n --arg run "$GITHUB_RUN_ID" --arg branch "$branch" --arg sha "$FIXTURE_BLOB" \
+            --rawfile content "$RUNNER_TEMP/zk-pilot-b64" \
+            '{message:("Apply Claude pilot dialogue repair P5D8 (Actions run " + $run + ")"),$branch,$sha,$content}' |
+            gh api --method PUT "$endpoint" --input - --jq .commit.sha
+  notify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Publish Codex pilot dialogue verdict P5D8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Publish only the final Codex decision
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{secrets.ZK_SLACK_TEST_WEBHOOK}}
+        run: |
+          set -euo pipefail
+          [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]
+          curl -fsS --proto '=https' --max-time 20 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-pilot-dialogue-verdict-p5d8.json" --output verdict.json
+          jq -e '(.trial == "P5D8") and (.head | test("^[0-9a-f]{40}$")) and
+            ((.verdict == "PASS" and .reason == "DIALOG_REGRESSION_PASS") or
+             (.verdict == "FAIL" and .reason == "DIALOG_OR_DIFF_FAILURE") or
+             (.verdict == "UNVERIFIED" and .reason == "EVIDENCE_UNAVAILABLE"))' verdict.json >/dev/null
+          verdict="$(jq -r .verdict verdict.json)"
+          head="$(jq -r .head verdict.json)"
+          case "$verdict" in
+            PASS) detail='v19에서 까르보만 말하면 수량부터 요구하던 문제가 재현됐습니다. 수정 후보는 품목 선택 → 수량 질문 → 선택한 품목으로만 저장 요청 경로를 통과했습니다. 합성 테스트 5개 기준입니다.' ;;
+            FAIL) detail='Codex가 대화 회귀 시험 또는 변경 범위에서 실패를 확인했습니다. 실행 기록을 확인해 주세요.' ;;
+            UNVERIFIED) detail='Codex가 후보 판정에 필요한 실행 근거를 확인하지 못했습니다.' ;;
+          esac
+          text="$(printf '[Claude Code → Codex 최종 결과] ZeroKitchen 실제 수정 시험 · %s\n%s\n<https://github.com/%s/commit/%s|검증 커밋>\n시험 표식: ZK-PILOT-DIALOGUE-FINAL-P5D8' "$verdict" "$detail" "$GITHUB_REPOSITORY" "$head")"
+          payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
+            echo "::error::Slack delivery uncertain. Check thread before retry."
+            exit 1
+          fi
+          [[ "$status" == 200 && "$(cat "$response")" == ok ]]
+          echo "Slack accepted the final verdict."
