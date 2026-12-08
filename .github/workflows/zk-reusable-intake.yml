@@ -1,0 +1,155 @@
+name: ZeroKitchen reusable test intake
+on:
+  push:
+    branches: [zk-claude-codex-runner-m8v2]
+    paths:
+      - docs/zk-intake/requests/*.json
+      - docs/zk-intake/repairs/*.json
+      - docs/zk-intake/results/*.json
+permissions: {}
+env:
+  FIXTURE: docs/zk-intake-fixture.txt
+jobs:
+  edit:
+    if: github.run_attempt == 1 && (startsWith(github.event.head_commit.message, 'Submit ZeroKitchen intake ') || startsWith(github.event.head_commit.message, 'Repair ZeroKitchen intake '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Read the bounded request
+        shell: bash
+        env:
+          TRIGGER_MESSAGE: ${{github.event.head_commit.message}}
+        run: |
+          set -euo pipefail
+          if [[ "$TRIGGER_MESSAGE" =~ ^(Submit|Repair)\ ZeroKitchen\ intake\ ([a-z][a-z0-9]{2,12})$ ]]; then
+            action=${BASH_REMATCH[1]}
+            task=${BASH_REMATCH[2]}
+          else
+            echo "::error::Unexpected intake commit."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/zk-intake/input" "$RUNNER_TEMP/zk-intake/output"
+          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY"
+          request="$RUNNER_TEMP/zk-intake/input/request.json"
+          curl -fsS --proto '=https' --max-time 20 "$url/$GITHUB_SHA/docs/zk-intake/requests/$task.json" -o "$request"
+          jq -e --arg task "$task" 'keys == ["id","initial_head","target"] and .id == $task and (.initial_head | test("^[a-f0-9]{40}$")) and (.target | test("^State: [a-z]{3,24}$")) and .target != "State: pending"' "$request" >/dev/null
+          base="$(jq -r .initial_head "$request")"
+          stage=FIRST
+          if [[ "$action" == Repair ]]; then
+            stage=REPAIR
+            report="$RUNNER_TEMP/zk-intake/input/repair.json"
+            curl -fsS --proto '=https' --max-time 20 "$url/$GITHUB_SHA/docs/zk-intake/repairs/$task.json" -o "$report"
+            jq -e --arg task "$task" '.id == $task and .verdict == "FAIL" and .reason == "TARGET_MISMATCH" and (.head | test("^[a-f0-9]{40}$"))' "$report" >/dev/null
+            base="$(jq -r .head "$report")"
+          fi
+          curl -fsS --proto '=https' --max-time 20 "$url/$base/$FIXTURE" -o "$RUNNER_TEMP/zk-intake/output/fixture.txt"
+          if [[ "$stage" == FIRST ]]; then
+            cmp "$RUNNER_TEMP/zk-intake/output/fixture.txt" <(printf 'State: pending\n')
+          fi
+          cp "$RUNNER_TEMP/zk-intake/output/fixture.txt" "$RUNNER_TEMP/zk-intake/input/before.txt"
+          printf '%s\n' "$task" > "$RUNNER_TEMP/zk-intake/output/task.txt"
+          printf '%s\n' "$stage" > "$RUNNER_TEMP/zk-intake/output/stage.txt"
+          printf '%s\n' "$base" > "$RUNNER_TEMP/zk-intake/output/base.txt"
+      - name: Install pinned Claude Code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$RUNNER_TEMP/zk-claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+      - name: Claude Code edits the approved fixture
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{secrets.CLAUDE_CODE_OAUTH_TOKEN}}
+          DISABLE_AUTOUPDATER: "1"
+          DISABLE_NONESSENTIAL_MODEL_CALLS: "1"
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zk-intake/output"
+          target="$(jq -r .target ../input/request.json)"
+          stage="$(cat stage.txt)"
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/zk-claude-config"
+          prompt="Read then edit only fixture.txt. Replace its single line with exactly '$target'. Preserve the final newline."
+          if [[ "$stage" == REPAIR ]]; then
+            prompt="Codex found the previous line differed from the approved target. $prompt"
+            echo "Started one repair from the Codex intake FAIL."
+          fi
+          "$RUNNER_TEMP/zk-claude/bin/claude" --print "$prompt" \
+            --model haiku --permission-mode acceptEdits --output-format json --max-turns 7 \
+            --no-session-persistence --tools 'Read,Edit' --allowedTools 'Read,Edit' \
+            --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+            > "$RUNNER_TEMP/zk-intake/input/response.json" 2> "$RUNNER_TEMP/zk-intake/input/error.txt"
+          jq -e '.is_error == false and .subtype == "success"' ../input/response.json >/dev/null
+          [[ "$(wc -l < fixture.txt)" -eq 1 ]]
+          grep -Exq 'State: [a-z]{3,24}' fixture.txt
+          if cmp -s fixture.txt ../input/before.txt; then
+            echo "::error::Claude Code did not modify the requested fixture."
+            exit 1
+          fi
+          echo "Claude Code saved the $stage intake fixture."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: zk-intake-edit
+          path: ${{runner.temp}}/zk-intake/output/
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    needs: edit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: zk-intake-edit
+          path: ${{runner.temp}}/zk-intake-publish
+      - name: Commit only the isolated intake fixture
+        shell: bash
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zk-intake-publish"
+          task="$(cat task.txt)"
+          base="$(cat base.txt)"
+          stage="$(cat stage.txt)"
+          [[ "$task" =~ ^[a-z][a-z0-9]{2,12}$ && "$base" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$stage" == FIRST || "$stage" == REPAIR ]]
+          branch="zk-intake-proof-$task"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)" == "$base" ]]
+          endpoint="repos/$GITHUB_REPOSITORY/contents/$FIXTURE"
+          blob="$(gh api "$endpoint?ref=$base" --jq .sha)"
+          message="Apply Claude intake $stage $task (Actions run $GITHUB_RUN_ID)"
+          jq -n --arg message "$message" --arg branch "$branch" --arg sha "$blob" --arg content "$(base64 -w0 fixture.txt)" \
+            '{$message,$branch,$sha,$content}' | gh api --method PUT "$endpoint" --input - --jq .commit.sha
+  notify:
+    if: github.run_attempt == 1 && startsWith(github.event.head_commit.message, 'Publish ZeroKitchen intake verdict ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Post one final intake result
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{secrets.ZK_SLACK_TEST_WEBHOOK}}
+          TRIGGER_MESSAGE: ${{github.event.head_commit.message}}
+        run: |
+          set -euo pipefail
+          [[ "$TRIGGER_MESSAGE" =~ ^Publish\ ZeroKitchen\ intake\ verdict\ ([a-z][a-z0-9]{2,12})$ ]]
+          task=${BASH_REMATCH[1]}
+          [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]
+          curl -fsS --proto '=https' --max-time 20 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-intake/results/$task.json" -o report.json
+          jq -e --arg task "$task" '.id == $task and (.head | test("^[a-f0-9]{40}$")) and (.target | test("^State: [a-z]{3,24}$")) and
+            ((.verdict == "PASS" and (.repairs == 0 or .repairs == 1)) or
+             (.verdict == "FAIL" or .verdict == "UNVERIFIED"))' report.json >/dev/null
+          verdict="$(jq -r .verdict report.json)"
+          head="$(jq -r .head report.json)"
+          target="$(jq -r .target report.json)"
+          text="$(printf '[ZeroKitchen 공통 접수 시험] %s · %s\n요청한 시험 파일 상태: %s\n<https://github.com/%s/commit/%s|Codex가 검토한 커밋>\n시험 표식: ZK-SHARED-INTAKE-%s' "$task" "$verdict" "$target" "$GITHUB_REPOSITORY" "$head" "$task")"
+          payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
+            echo "::error::Slack delivery uncertain. Inspect the thread before retry."
+            exit 1
+          fi
+          [[ "$status" == 200 && "$(cat "$response")" == ok ]]
+          echo "Slack accepted the final intake result."
