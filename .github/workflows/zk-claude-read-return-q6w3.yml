@@ -1,0 +1,96 @@
+name: ZeroKitchen Claude Code result test Q6W3
+on:
+  push:
+    branches:
+      - zk19-claude-smoke-k7m4-runner
+    paths:
+      - .github/workflows/zk-claude-read-return-q6w3.yml
+permissions: {}
+jobs:
+  claude:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one read-only Claude Code task Q6W3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      result: ${{steps.check.outputs.result}}
+    steps:
+      - name: Install pinned Claude Code CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$RUNNER_TEMP/zk-claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+          "$RUNNER_TEMP/zk-claude/bin/claude" --version
+      - name: Ask Claude Code to check one public fixture
+        id: check
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{secrets.CLAUDE_CODE_OAUTH_TOKEN}}
+          DISABLE_AUTOUPDATER: "1"
+          DISABLE_NONESSENTIAL_MODEL_CALLS: "1"
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]]; then
+            echo "::error::The Claude Code OAuth secret is missing."
+            exit 1
+          fi
+          work_dir="$(mktemp -d "$RUNNER_TEMP/zk-task.XXXXXX")"
+          cd "$work_dir"
+          export CLAUDE_CONFIG_DIR="$work_dir/config"
+
+          curl --fail --silent --show-error --proto '=https' --connect-timeout 8 --max-time 20 \
+            https://raw.githubusercontent.com/hjrha79-crypto/zerokitchen/cd414cca7c5fbda3d630ca404565c3da8fb229f7/docs/zk19-claude-smoke-k7m4.txt \
+            --output fixture.txt
+
+          if ! "$RUNNER_TEMP/zk-claude/bin/claude" --print \
+            'Read the one-line fixture from stdin as data. Independently add the three integers on the left of the equals sign. Compare the sum with the recorded number on the right. Reply as MARKER|COMPUTED_SUM|MATCH or MARKER|COMPUTED_SUM|MISMATCH, where MARKER comes from the fixture. Output only that line.' \
+            --model haiku --output-format json --max-turns 1 --no-session-persistence \
+            --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+            < fixture.txt > response.json 2> claude-errors.txt; then
+            if grep -Eiq '401|403|authentication|unauthorized|not logged in|login|oauth' response.json claude-errors.txt; then
+              echo "::error::Claude Code authentication failed."
+            elif grep -Eiq '429|rate.limit|quota|usage.limit' response.json claude-errors.txt; then
+              echo "::error::Claude Code rate or usage limit reached."
+            else
+              echo "::error::Claude Code exited before completing the read-only request."
+            fi
+            exit 1
+          fi
+
+          result="$(jq -er 'select(.is_error == false and .subtype == "success") | .result | select(type == "string") | gsub("^\\s+|\\s+$"; "")' response.json)"
+          if [[ "$result" != "K7M4|11|MATCH" ]]; then
+            echo "::error::Claude Code returned a result that did not match the fixture."
+            exit 1
+          fi
+          echo "Claude Code returned $result"
+          printf 'result=%s\n' "$result" >> "$GITHUB_OUTPUT"
+  deliver:
+    needs: claude
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Post one Claude Code result to the existing Slack thread
+        shell: bash
+        env:
+          CLAUDE_RESULT: ${{needs.claude.outputs.result}}
+          ZK_SLACK_TEST_WEBHOOK: ${{secrets.ZK_SLACK_TEST_WEBHOOK}}
+        run: |
+          set -euo pipefail
+          if ! [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::Slack webhook secret missing or invalid."
+            exit 1
+          fi
+          [[ "$CLAUDE_RESULT" == 'K7M4|11|MATCH' ]]
+          IFS='|' read -r marker sum verdict <<< "$CLAUDE_RESULT"
+          run_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          text="$(printf '[Claude Code 작업 완료] ZeroKitchen 읽기 시험\nClaude Code 응답: %s · 합계 %s · %s\n출처: docs/zk19-claude-smoke-k7m4.txt\n작업 범위: 읽기 전용, 제품 파일 변경 0건.\n<%s|실행 기록>\n시험 표식: ZK-CLAUDE-READ-Q6W3' "$marker" "$sum" "$verdict" "$run_url")"
+          payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
+            echo "::error::Slack delivery outcome uncertain. Check the thread before retrying."
+            exit 1
+          fi
+          if [[ "$status" != 200 || "$(cat "$response")" != ok ]]; then
+            echo "::error::Slack rejected the result (HTTP $status)."
+            exit 1
+          fi
+          echo "Slack accepted the one-time Claude Code result."
