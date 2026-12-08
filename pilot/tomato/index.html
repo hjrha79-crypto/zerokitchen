@@ -12861,7 +12861,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (pd && pd.kind === 'conf') { const a = raw.replace(/[.?!~\s]+$/, '').replace(/\s+/g, ' ');   // v18: "맞나요?"의 답. 그 밖의 말은 확인을 끝내고 새 입력으로 읽는다
       if (CONF_YES.test(a)) return confirmPend(pd, raw); if (CONF_NO.test(a)) return cancelPend(pd, raw); }
     else if (pd) { let kr = korQty(raw).t;
-      if (pd.kind === 'qty' && pd.item_id != null && raw === '다섯') kr = '5';   // 고른 품목이 있는 수량 질문에서만, 정확히 "다섯"만 5로 (그 밖의 말·"네"는 수량이 아님)
+      if (pd.kind === 'qty' && pd.item_id != null && (raw === '다섯' || raw === '넷')) kr = raw === '넷' ? '4' : '5';   // 고른 품목이 있는 수량 질문에서만, 정확히 "다섯"·"넷"만 5·4로 (그 밖의 말·"네"는 수량이 아님)
       // v14: "몇 봉지 남았나요?"에 "다섯 봉"으로 답해도 같은 빈칸을 채운다
       if (pd.kind === 'qty' && kr !== undefined && /^\d/.test(kr)) {
         if (pd.item_id != null) {   // v19: 고른 품목은 품목 번호로 묶는다 — 사라졌으면 저장하지 않고 다른 품목으로 다시 찾지 않는다
