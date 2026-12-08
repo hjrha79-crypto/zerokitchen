@@ -1,0 +1,121 @@
+name: ZeroKitchen Claude Code and Codex M8V2
+on:
+  push:
+    branches: [zk-claude-codex-runner-m8v2]
+    paths:
+      - .github/workflows/zk-claude-codex-m8v2.yml
+      - docs/zk-codex-verdict-m8v2.json
+permissions: {}
+jobs:
+  edit:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Start Claude edit for M8V2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Install Claude Code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$RUNNER_TEMP/zk-claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+          "$RUNNER_TEMP/zk-claude/bin/claude" --version
+      - name: Let Claude Code edit the single fixture
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{secrets.CLAUDE_CODE_OAUTH_TOKEN}}
+          DISABLE_AUTOUPDATER: "1"
+          DISABLE_NONESSENTIAL_MODEL_CALLS: "1"
+        run: |
+          set -euo pipefail
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          mkdir "$RUNNER_TEMP/zk-fixture"
+          cd "$RUNNER_TEMP/zk-fixture"
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/zk-claude-config"
+          curl --silent --show-error --fail --proto '=https' --connect-timeout 8 --max-time 20 \
+            https://raw.githubusercontent.com/hjrha79-crypto/zerokitchen/2f9662f12ff3fe8462b8cd4a9323a71722bd2254/docs/zk-claude-codex-m8v2.txt \
+            --output zk-claude-codex-m8v2.txt
+          cmp zk-claude-codex-m8v2.txt <(printf 'M8V2 | 3 + 5 + 3 = 10\n')
+          if ! "$RUNNER_TEMP/zk-claude/bin/claude" --print \
+            'Use Read then Edit on zk-claude-codex-m8v2.txt. Compute the sum and correct only the right-hand number. Apply the change to the file. Keep the marker, operators, spacing, and final newline. Do not touch other files.' \
+            --model haiku --permission-mode acceptEdits --output-format json --max-turns 6 \
+            --no-session-persistence --tools 'Read,Edit' --allowedTools 'Read,Edit' \
+            --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+            > "$RUNNER_TEMP/zk-claude-response.json" 2> "$RUNNER_TEMP/zk-claude-error.txt"; then
+            if grep -Eiq '401|403|authentication|unauthorized|not logged in|oauth' "$RUNNER_TEMP"/zk-claude-{response.json,error.txt}; then
+              echo "::error::Claude Code authentication failed."
+            else
+              echo "::error::Claude Code failed while editing the fixture."
+            fi
+            exit 1
+          fi
+          jq -e 'select(.is_error == false and .subtype == "success")' "$RUNNER_TEMP/zk-claude-response.json" >/dev/null
+          cmp zk-claude-codex-m8v2.txt <(printf 'M8V2 | 3 + 5 + 3 = 11\n')
+          echo "Claude Code saved the one-line fixture with the corrected sum."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m8v2-claude-edit
+          path: ${{runner.temp}}/zk-fixture/zk-claude-codex-m8v2.txt
+          if-no-files-found: error
+          retention-days: 3
+  publish_edit:
+    needs: edit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: m8v2-claude-edit
+          path: ${{runner.temp}}/zk-edit
+      - name: Commit the Claude Code edit to the isolated draft PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          set -euo pipefail
+          branch=zk-claude-codex-proof-m8v2
+          initial=2f9662f12ff3fe8462b8cd4a9323a71722bd2254
+          endpoint="repos/$GITHUB_REPOSITORY/contents/docs/zk-claude-codex-m8v2.txt"
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)"
+          [[ "$head" == "$initial" ]]
+          blob="$(gh api "$endpoint?ref=$initial" --jq .sha)"
+          file="$RUNNER_TEMP/zk-edit/zk-claude-codex-m8v2.txt"
+          cmp "$file" <(printf 'M8V2 | 3 + 5 + 3 = 11\n')
+          jq -n --arg branch "$branch" --arg sha "$blob" --arg content "$(base64 -w0 "$file")" \
+            '{message:"Apply Claude Code one-line edit M8V2",$branch,$sha,$content}' |
+            gh api --method PUT "$endpoint" --input - --jq .commit.sha
+  notify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Publish Codex verdict for M8V2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Post only the final Codex verdict
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{secrets.ZK_SLACK_TEST_WEBHOOK}}
+        run: |
+          set -euo pipefail
+          [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]
+          curl --silent --show-error --fail --proto '=https' --connect-timeout 8 --max-time 20 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-codex-verdict-m8v2.json" \
+            --output verdict.json
+          jq -e '(.trial == "M8V2") and (.head | test("^[0-9a-f]{40}$")) and
+            ((.verdict == "PASS" and .reason == "ONE_LINE_MATCH") or
+             (.verdict == "FAIL" and .reason == "DIFF_MISMATCH") or
+             (.verdict == "UNVERIFIED" and .reason == "EVIDENCE_UNAVAILABLE"))' verdict.json >/dev/null
+          verdict="$(jq -r .verdict verdict.json)"
+          head="$(jq -r .head verdict.json)"
+          case "$verdict" in
+            PASS) detail='Claude Code가 시험 파일 한 줄을 수정했고, Codex가 10 → 11과 변경 파일 1개를 독립 대조했습니다.' ;;
+            FAIL) detail='Codex가 기준과 다른 변경을 발견했습니다.' ;;
+            UNVERIFIED) detail='Codex가 필요한 근거를 확인하지 못했습니다.' ;;
+          esac
+          text="$(printf '[Claude Code → Codex 최종 결과] ZeroKitchen · %s\n%s\n<https://github.com/%s/commit/%s|검증한 커밋>\n시험 표식: ZK-CLAUDE-CODEX-FINAL-M8V2' "$verdict" "$detail" "$GITHUB_REPOSITORY" "$head")"
+          payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
+            echo "::error::Slack delivery uncertain. Check the thread before retrying."
+            exit 1
+          fi
+          [[ "$status" == 200 && "$(cat "$response")" == ok ]]
+          echo "Slack accepted the final verdict."
