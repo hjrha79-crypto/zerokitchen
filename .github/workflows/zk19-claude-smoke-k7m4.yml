@@ -24,7 +24,7 @@ jobs:
             exit 1
           fi
           cd "$(mktemp -d)"
-          if ! claude --print --model haiku --output-format json --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" 'Synthetic inventory test K7M4. Three mock counts are 3, 5 and 3, in that order. Return exactly one plain ASCII line with the shape K7M4 | 3 + 5 + 3 = TOTAL, replacing TOTAL with their sum. No Markdown or extra words.' > result.json 2> error.log; then
+          if ! claude --print --model haiku --output-format json --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" -- 'Synthetic inventory test K7M4. Three mock counts are 3, 5 and 3, in that order. Return exactly one plain ASCII line with the shape K7M4 | 3 + 5 + 3 = TOTAL, replacing TOTAL with their sum. No Markdown or extra words.' > result.json 2> error.log; then
             node -e 'const fs=require("node:fs"); const s=fs.readFileSync("error.log","utf8")+fs.readFileSync("result.json","utf8"); let reason="Claude process failed"; if(/auth|sign.in|login|401|403/i.test(s)) reason="Claude authentication or access failed"; else if(/429|rate.limit|usage.limit/i.test(s)) reason="Claude usage limit reached"; console.error(reason);'
             exit 1
           fi
