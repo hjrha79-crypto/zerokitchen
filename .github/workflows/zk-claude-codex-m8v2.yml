@@ -1,14 +1,14 @@
-name: ZeroKitchen Claude Code and Codex M8V2
+name: ZeroKitchen Claude Code and Codex M8V2-R2
 on:
   push:
     branches: [zk-claude-codex-runner-m8v2]
     paths:
       - .github/workflows/zk-claude-codex-m8v2.yml
-      - docs/zk-codex-verdict-m8v2.json
+      - docs/zk-codex-verdict-m8v2-r2.json
 permissions: {}
 jobs:
   edit:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Start Claude edit for M8V2'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Start Claude edit for M8V2-R2'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -31,11 +31,11 @@ jobs:
           cd "$RUNNER_TEMP/zk-fixture"
           export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/zk-claude-config"
           curl --silent --show-error --fail --proto '=https' --connect-timeout 8 --max-time 20 \
-            https://raw.githubusercontent.com/hjrha79-crypto/zerokitchen/2f9662f12ff3fe8462b8cd4a9323a71722bd2254/docs/zk-claude-codex-m8v2.txt \
+            https://raw.githubusercontent.com/hjrha79-crypto/zerokitchen/d58108c3c90fdda60483b782d4b64dace6af124f/docs/zk-claude-codex-m8v2.txt \
             --output zk-claude-codex-m8v2.txt
-          cmp zk-claude-codex-m8v2.txt <(printf 'M8V2 | 3 + 5 + 3 = 10\n')
+          cmp zk-claude-codex-m8v2.txt <(printf 'M8V2 | 3 + 5 + 3 = 11\n')
           if ! "$RUNNER_TEMP/zk-claude/bin/claude" --print \
-            'Use Read then Edit on zk-claude-codex-m8v2.txt. Compute the sum and correct only the right-hand number. Apply the change to the file. Keep the marker, operators, spacing, and final newline. Do not touch other files.' \
+            'Use Read then Edit on zk-claude-codex-m8v2.txt. Change the middle operand from 5 to 6 and recompute the sum. Apply the change to the one existing line. Keep the marker, operators, spacing, and final newline. Do not touch other files.' \
             --model haiku --permission-mode acceptEdits --output-format json --max-turns 6 \
             --no-session-persistence --tools 'Read,Edit' --allowedTools 'Read,Edit' \
             --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
@@ -48,7 +48,7 @@ jobs:
             exit 1
           fi
           jq -e 'select(.is_error == false and .subtype == "success")' "$RUNNER_TEMP/zk-claude-response.json" >/dev/null
-          cmp zk-claude-codex-m8v2.txt <(printf 'M8V2 | 3 + 5 + 3 = 11\n')
+          cmp zk-claude-codex-m8v2.txt <(printf 'M8V2 | 3 + 6 + 3 = 12\n')
           echo "Claude Code saved the one-line fixture with the corrected sum."
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -74,18 +74,18 @@ jobs:
         run: |
           set -euo pipefail
           branch=zk-claude-codex-proof-m8v2
-          initial=2f9662f12ff3fe8462b8cd4a9323a71722bd2254
+          initial=d58108c3c90fdda60483b782d4b64dace6af124f
           endpoint="repos/$GITHUB_REPOSITORY/contents/docs/zk-claude-codex-m8v2.txt"
           head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)"
           [[ "$head" == "$initial" ]]
           blob="$(gh api "$endpoint?ref=$initial" --jq .sha)"
           file="$RUNNER_TEMP/zk-edit/zk-claude-codex-m8v2.txt"
-          cmp "$file" <(printf 'M8V2 | 3 + 5 + 3 = 11\n')
-          jq -n --arg branch "$branch" --arg sha "$blob" --arg content "$(base64 -w0 "$file")" \
-            '{message:"Apply Claude Code one-line edit M8V2",$branch,$sha,$content}' |
+          cmp "$file" <(printf 'M8V2 | 3 + 6 + 3 = 12\n')
+          jq -n --arg run "$GITHUB_RUN_ID" --arg branch "$branch" --arg sha "$blob" --arg content "$(base64 -w0 "$file")" \
+            '{message:("Apply Claude Code one-line edit M8V2-R2 (Actions run " + $run + ")"),$branch,$sha,$content}' |
             gh api --method PUT "$endpoint" --input - --jq .commit.sha
   notify:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Publish Codex verdict for M8V2'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Publish Codex verdict for M8V2-R2'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -97,20 +97,20 @@ jobs:
           set -euo pipefail
           [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]
           curl --silent --show-error --fail --proto '=https' --connect-timeout 8 --max-time 20 \
-            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-codex-verdict-m8v2.json" \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-codex-verdict-m8v2-r2.json" \
             --output verdict.json
-          jq -e '(.trial == "M8V2") and (.head | test("^[0-9a-f]{40}$")) and
+          jq -e '(.trial == "M8V2-R2") and (.head | test("^[0-9a-f]{40}$")) and
             ((.verdict == "PASS" and .reason == "ONE_LINE_MATCH") or
              (.verdict == "FAIL" and .reason == "DIFF_MISMATCH") or
              (.verdict == "UNVERIFIED" and .reason == "EVIDENCE_UNAVAILABLE"))' verdict.json >/dev/null
           verdict="$(jq -r .verdict verdict.json)"
           head="$(jq -r .head verdict.json)"
           case "$verdict" in
-            PASS) detail='Claude Code가 시험 파일 한 줄을 수정했고, Codex가 10 → 11과 변경 파일 1개를 독립 대조했습니다.' ;;
+            PASS) detail='Claude Code가 시험 파일 한 줄을 수정했고, Codex가 새 합계 12와 변경 파일 1개를 독립 대조했습니다.' ;;
             FAIL) detail='Codex가 기준과 다른 변경을 발견했습니다.' ;;
             UNVERIFIED) detail='Codex가 필요한 근거를 확인하지 못했습니다.' ;;
           esac
-          text="$(printf '[Claude Code → Codex 최종 결과] ZeroKitchen · %s\n%s\n<https://github.com/%s/commit/%s|검증한 커밋>\n시험 표식: ZK-CLAUDE-CODEX-FINAL-M8V2' "$verdict" "$detail" "$GITHUB_REPOSITORY" "$head")"
+          text="$(printf '[Claude Code → Codex 최종 결과] ZeroKitchen · %s\n%s\n<https://github.com/%s/commit/%s|검증한 커밋>\n시험 표식: ZK-CLAUDE-CODEX-FINAL-M8V2-R2' "$verdict" "$detail" "$GITHUB_REPOSITORY" "$head")"
           payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
           response="$(mktemp)"
           if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
