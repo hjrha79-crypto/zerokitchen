@@ -1,0 +1,9 @@
+{
+  "trial": "B8N6",
+  "head": "48c0ad94f9baf526fe33c9e9d7422c3b8ac0737a",
+  "verdict": "FAIL",
+  "reason": "MISSING_BARE_FOUR",
+  "case": "bare_four",
+  "input": "넷",
+  "expected": 4
+}
