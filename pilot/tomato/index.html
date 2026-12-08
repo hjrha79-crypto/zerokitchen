@@ -12829,7 +12829,8 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (cls === 'UNCERTAIN') return { err: '어림한 수량은 저장하지 않아요 — 세어 본 수량을 말해 주세요' };
     const nums = (t.match(/\d+(?:\.\d+)?/g) || []).length;
     if (nums === 0) { const nm = t.replace(/[.?!~\s]+$/, '').replace(/\s*(몇\s*\S*\s*)?(남았어요?|남았음|남음|남아\s?있어요?|있어요?|있음)$/, '').replace(/(은|는|이|가|을|를)$/, '').trim(), f = nm ? findItem(nm) : { err: '' };   // v12: 품목은 알겠고 수량만 없으면 수량 하나만 묻는다
-      if (f.err === undefined) { const it = f.it; return { err: it.item_name + ' 몇 ' + (unitOf(it) || '개') + ' 남았나요?', ask: true, pend: { kind: 'qty', prefix: nm } }; } }
+      if (f.err === undefined) { const it = f.it; return { err: it.item_name + ' 몇 ' + (unitOf(it) || '개') + ' 남았나요?', ask: true, pend: { kind: 'qty', prefix: nm } }; }
+      if (!force && Z.mode === 'agent' && nm && f.cands && f.cands.length > 1 && f.cands.length <= 6) return { err: '‘' + nm + '’에 맞는 품목이 ' + f.cands.length + '개예요. 어느 품목인가요?', ask: true, cands: f.cands, pend: { kind: 'name', noQty: true } }; }   // v19: 수량 없는 모호한 말 → 품목부터 묻는다(저장 0회)
     if (nums !== 1) return { err: '한 번에 한 품목, 숫자 하나로 말해 주세요 (예: 뽀모도로 5봉 남았어)' };
     const m = /^(.*?)\s*(\d+(?:\.\d+)?)\s*(.*)$/.exec(t), name = m[1].replace(/(은|는|이|가|을|를)$/, '').trim(), q = Number(m[2]);
     if (!Number.isFinite(q) || q < 0 || q > 1000000) return { err: '수량을 알아듣지 못했어요' };
@@ -12860,7 +12861,12 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (pd && pd.kind === 'conf') { const a = raw.replace(/[.?!~\s]+$/, '').replace(/\s+/g, ' ');   // v18: "맞나요?"의 답. 그 밖의 말은 확인을 끝내고 새 입력으로 읽는다
       if (CONF_YES.test(a)) return confirmPend(pd, raw); if (CONF_NO.test(a)) return cancelPend(pd, raw); }
     else if (pd) { const kr = korQty(raw).t;   // v14: "몇 봉지 남았나요?"에 "다섯 봉"으로 답해도 같은 빈칸을 채운다
-      if (pd.kind === 'qty' && kr !== undefined && /^\d/.test(kr)) txt = pd.prefix + ' ' + kr;
+      if (pd.kind === 'qty' && kr !== undefined && /^\d/.test(kr)) {
+        if (pd.item_id != null) {   // v19: 고른 품목은 품목 번호로 묶는다 — 사라졌으면 저장하지 않고 다른 품목으로 다시 찾지 않는다
+          const bound = item(pd.item_id);
+          if (!bound) { refuse(raw, '고른 품목이 이제 목록에 없어요 — 저장하지 않았어요. 품목부터 다시 말해 주세요'); return paint(); }
+          force = bound; txt = kr; }
+        else txt = pd.prefix + ' ' + kr; }
       else if (pd.kind === 'name' && !/\d/.test(raw)) {
         if (pd.cands) {   // v13: 후보를 물었으면 답은 그 후보 중 하나여야 한다. 후보 버튼은 이름이 아니라 품목 번호로 고른다(같은 이름 품목).
           const nm = raw.replace(/[.?!~\s]+$/, '').replace(/(은|는|이|가|을|를|요|이요)$/, '').trim(), f = pick != null ? null : findItem(nm);
@@ -12868,6 +12874,9 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
           else if (f && f.err === undefined && pd.cands.includes(f.it.item_id)) { if (!f.pomo) force = f.it; }
           if (!force && !(f && f.pomo && f.err === undefined && pd.cands.includes(f.it.item_id))) {
             refuse(raw, '‘' + raw + '’는 후보가 아니에요. 아래 후보 중에서 골라 주세요 — 아직 저장하지 않았어요', true, pd.cands); setPend(pd); return paint(); }
+          if (pd.noQty) {   // v19: 수량 없이 품목만 골랐다 → 수량만 묻는다 (저장 0회)
+            if (!force) { refuse(raw, '‘' + raw + '’는 후보가 아니에요. 아래 후보 중에서 골라 주세요 — 아직 저장하지 않았어요', true, pd.cands); setPend(pd); return paint(); }
+            refuse(raw, force.item_name + ' 몇 ' + (unitOf(force) || '개') + ' 남았나요?', true); setPend({ kind: 'qty', item_id: force.item_id, prefix: force.item_name }); return paint(); }
           txt = (force ? '품목' : nm) + ' ' + pd.tail; }
         else txt = raw + ' ' + pd.tail; } }
     const r = parseSay(txt, force); if (r.err !== undefined) { const e = refuse(raw, r.err, r.ask, r.cands); setPend(r.pend && r.cands ? { ...r.pend, cands: r.cands } : r.pend); paint(); return e; }
