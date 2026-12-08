@@ -1,0 +1,31 @@
+name: ZeroKitchen Claude smoke K7M4
+on:
+  push:
+    branches:
+      - zk19-claude-smoke-k7m4-runner
+    paths:
+      - .github/workflows/zk19-claude-smoke-k7m4.yml
+permissions: {}
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Install pinned Claude Code
+        shell: bash
+        run: npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+      - name: Generate a synthetic verification sample
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo 'Claude OAuth secret is missing or unavailable.'
+            exit 1
+          fi
+          cd "$(mktemp -d)"
+          if ! claude --print --model haiku --output-format json --no-session-persistence --setting-sources "" --strict-mcp-config --tools "" 'Synthetic inventory test K7M4. Three mock counts are 3, 5 and 3, in that order. Return exactly one plain ASCII line with the shape K7M4 | 3 + 5 + 3 = TOTAL, replacing TOTAL with their sum. No Markdown or extra words.' > result.json 2> error.log; then
+            node -e 'const fs=require("node:fs"); const s=fs.readFileSync("error.log","utf8")+fs.readFileSync("result.json","utf8"); let reason="Claude process failed"; if(/auth|sign.in|login|401|403/i.test(s)) reason="Claude authentication or access failed"; else if(/429|rate.limit|usage.limit/i.test(s)) reason="Claude usage limit reached"; console.error(reason);'
+            exit 1
+          fi
+          node -e 'const fs=require("node:fs"); const answer=JSON.parse(fs.readFileSync("result.json","utf8")); const line=String(answer.result??"").trim(); if(answer.is_error||line!=="K7M4 | 3 + 5 + 3 = 11") { console.error("Claude output did not match the synthetic inventory contract."); process.exit(1); } console.log("ZK_SMOKE_ARTIFACT_B64="+Buffer.from(line+"\n").toString("base64"));'
