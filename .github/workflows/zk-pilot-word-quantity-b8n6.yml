@@ -1,0 +1,177 @@
+name: ZeroKitchen quantity word repair B8N6
+on:
+  push:
+    branches: [zk-claude-codex-runner-m8v2]
+    paths:
+      - .github/workflows/zk-pilot-word-quantity-b8n6.yml
+      - docs/zk-pilot-word-fail-b8n6.json
+      - docs/zk-pilot-word-final-b8n6.json
+permissions: {}
+env:
+  SEED: 9d674dcf806126b7b2aebf2bcf6b3ea0ca88eb74
+  SEED_SHA256: 7d53485143efefb43588adfc63a312850b95b2e40ac062d31187d108cb80667a
+  PROOF_BRANCH: zk-pilot-word-quantity-b8n6
+  PILOT_PATH: pilot/tomato/index.html
+jobs:
+  edit:
+    if: github.run_attempt == 1 && (github.event.head_commit.message == 'Start scoped pilot quantity change B8N6' || github.event.head_commit.message == 'Record Codex missing quantity word B8N6')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Install pinned Claude Code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$RUNNER_TEMP/zk-claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+      - name: Claude Code edits selected quantity handling
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{secrets.CLAUDE_CODE_OAUTH_TOKEN}}
+          TRIGGER_MESSAGE: ${{github.event.head_commit.message}}
+          DISABLE_AUTOUPDATER: "1"
+          DISABLE_NONESSENTIAL_MODEL_CALLS: "1"
+        run: |
+          set -euo pipefail
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          work="$RUNNER_TEMP/zk-word-edit"
+          mkdir -p "$work"
+          cd "$work"
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/zk-claude-config"
+          source="https://raw.githubusercontent.com/$GITHUB_REPOSITORY"
+          if [[ "$TRIGGER_MESSAGE" == 'Start scoped pilot quantity change B8N6' ]]; then
+            stage=FIRST
+            base="$SEED"
+            prompt='In index.html around line 12855, use Read/Grep then Edit. Only inside async function say(), while a live pending qty question already has a selected item ID, accept the exact standalone Korean answer “다섯” as numeric quantity 5 by routing it through the existing bound-item qty branch. This first scoped candidate intentionally covers only “다섯”. Keep the existing korQty behavior, correct live selected item, and validation/saving path. Bare “네” must never be interpreted as a quantity. Change no other function or file. Apply the edit.'
+          else
+            stage=REPAIR
+            curl -fsS --proto '=https' --max-time 20 "$source/$GITHUB_SHA/docs/zk-pilot-word-fail-b8n6.json" --output "$RUNNER_TEMP/zk-word-fail.json"
+            jq -e '.trial == "B8N6" and .verdict == "FAIL" and .reason == "MISSING_BARE_FOUR" and .case == "bare_four" and .input == "넷" and .expected == 4 and (.head | test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/zk-word-fail.json" >/dev/null
+            base="$(jq -r .head "$RUNNER_TEMP/zk-word-fail.json")"
+            input="$(jq -r .input "$RUNNER_TEMP/zk-word-fail.json")"
+            expected="$(jq -r .expected "$RUNNER_TEMP/zk-word-fail.json")"
+            prompt="Codex found one failed regression: after choosing the item, bare “$input” produced zero save calls, but the selected item should receive quantity $expected. Use Read/Grep then Edit in index.html near line 12855. Extend only the existing bound-item qty handling inside async function say() so the exact reply works. Preserve bare “다섯”, existing numeric and unit-bearing replies, and never treat bare “네” as a count. Reuse the current selected item and save path. Apply the edit to index.html only."
+            echo "Repair started from the Codex bare_four failure."
+          fi
+          curl -fsS --proto '=https' --max-time 25 "$source/$base/$PILOT_PATH" --output index.html
+          cp index.html "$RUNNER_TEMP/zk-word-original"
+          if ! "$RUNNER_TEMP/zk-claude/bin/claude" --print "$prompt" \
+            --model sonnet --permission-mode acceptEdits --output-format json --max-turns 14 \
+            --no-session-persistence --tools 'Read,Edit,Grep' --allowedTools 'Read,Edit,Grep' \
+            --strict-mcp-config --mcp-config '{"mcpServers":{}}' > "$RUNNER_TEMP/zk-word-response.json" 2> "$RUNNER_TEMP/zk-word-error.txt"; then
+            echo "::error::Claude Code did not finish the scoped pilot edit."
+            exit 1
+          fi
+          jq -e '.is_error == false and .subtype == "success"' "$RUNNER_TEMP/zk-word-response.json" >/dev/null
+          if cmp --silent index.html "$RUNNER_TEMP/zk-word-original"; then
+            echo "::error::Claude Code did not change the pilot file."
+            exit 1
+          fi
+          printf '%s\n' "$stage" > stage.txt
+          printf '%s\n' "$base" > base.txt
+          sha256sum index.html
+          echo "Claude Code saved the $stage pilot candidate."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pilot-word-edit-b8n6
+          path: ${{runner.temp}}/zk-word-edit/
+          if-no-files-found: error
+          retention-days: 3
+  audit:
+    needs: edit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pilot-word-edit-b8n6
+          path: ${{runner.temp}}/zk-word-audit
+      - name: Compare five synthetic dialogue cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zk-word-audit"
+          source="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SEED"
+          curl -fsS --proto '=https' --max-time 25 "$source/$PILOT_PATH" --output baseline.html
+          printf '%s  baseline.html\n' "$SEED_SHA256" | sha256sum --check
+          curl -fsS --proto '=https' --max-time 25 "$source/docs/zk-pilot-word-quantity-b8n6.cjs" --output regression.cjs
+          node - <<'CHECK_SCOPE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          function mask(source) {
+            const start = source.indexOf('  async function say()');
+            const end = source.indexOf('  const CONF_YES =', start);
+            assert(start >= 0 && end > start);
+            return source.slice(0, start) + source.slice(end);
+          }
+          const base = fs.readFileSync('baseline.html', 'utf8');
+          const candidate = fs.readFileSync('index.html', 'utf8');
+          assert.notEqual(candidate, base);
+          assert.equal(mask(candidate), mask(base), 'Changes outside say()');
+          CHECK_SCOPE
+          node regression.cjs baseline.html | sed 's/^/BASE /'
+          node regression.cjs index.html | sed 's/^/CANDIDATE /'
+          printf 'B8N6_CANDIDATE_SHA256=%s\n' "$(sha256sum index.html | cut -d' ' -f1)"
+  publish:
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: pilot-word-edit-b8n6
+          path: ${{runner.temp}}/zk-word-publish
+      - name: Commit only the changed pilot file
+        shell: bash
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zk-word-publish"
+          stage="$(cat stage.txt)"
+          [[ "$stage" == FIRST || "$stage" == REPAIR ]]
+          base="$(cat base.txt)"
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$PROOF_BRANCH" --jq .object.sha)" == "$base" ]]
+          endpoint="repos/$GITHUB_REPOSITORY/contents/$PILOT_PATH"
+          blob="$(gh api "$endpoint?ref=$base" --jq .sha)"
+          base64 -w0 index.html > "$RUNNER_TEMP/zk-word-b64"
+          message="Apply Claude pilot word $stage B8N6 (Actions run $GITHUB_RUN_ID)"
+          jq -n --arg message "$message" --arg branch "$PROOF_BRANCH" --arg sha "$blob" --rawfile content "$RUNNER_TEMP/zk-word-b64" \
+            '{$message,$branch,$sha,$content}' |
+            gh api --method PUT "$endpoint" --input - --jq .commit.sha
+  notify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Publish final pilot word verdict B8N6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Post only the final result
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{secrets.ZK_SLACK_TEST_WEBHOOK}}
+        run: |
+          set -euo pipefail
+          [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]
+          curl -fsS --proto '=https' --max-time 20 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-pilot-word-final-b8n6.json" --output verdict.json
+          jq -e '(.trial == "B8N6") and (.head | test("^[0-9a-f]{40}$")) and
+            ((.verdict == "PASS" and .reason == "REAL_REPAIR_VERIFIED") or
+             (.verdict == "FAIL" and .reason == "REPAIR_CONDITION_FAILED") or
+             (.verdict == "UNVERIFIED" and .reason == "EVIDENCE_UNAVAILABLE"))' verdict.json >/dev/null
+          verdict="$(jq -r .verdict verdict.json)"
+          head="$(jq -r .head verdict.json)"
+          case "$verdict" in
+            PASS) detail='실제 시범 코드에서 첫 수정이 다섯만 처리하고 넷을 놓쳤습니다. Codex FAIL을 받아 Claude Code가 한 번 재수정했고 Codex 재검증 5건이 통과했습니다. 검증은 합성 재고와 모의 저장 호출 기준입니다.' ;;
+            FAIL) detail='실제 시범 코드 재수정 시험에서 지정한 실패·재수정·재검증 조건이 충족되지 않았습니다.' ;;
+            UNVERIFIED) detail='실제 시범 코드 재수정 시험의 검증 근거를 확인하지 못했습니다.' ;;
+          esac
+          text="$(printf '[Claude Code → Codex 실제 재수정 최종 결과] ZeroKitchen · %s\n%s\n<https://github.com/%s/commit/%s|검증 커밋>\n시험 표식: ZK-PILOT-WORD-REPAIR-FINAL-B8N6' "$verdict" "$detail" "$GITHUB_REPOSITORY" "$head")"
+          payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
+            echo "::error::Slack delivery uncertain. Inspect the thread before retry."
+            exit 1
+          fi
+          [[ "$status" == 200 && "$(cat "$response")" == ok ]]
+          echo "Slack accepted the final verdict."
