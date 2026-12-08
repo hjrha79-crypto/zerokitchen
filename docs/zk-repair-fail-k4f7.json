@@ -1,0 +1,8 @@
+{
+  "trial": "K4F7",
+  "head": "81cf4e077ddf30f114faba016fe8839f7178229a",
+  "verdict": "FAIL",
+  "reason": "WRONG_SUM",
+  "observed": 8,
+  "expected": 9
+}
