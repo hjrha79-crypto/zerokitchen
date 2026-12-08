@@ -1,0 +1,151 @@
+name: ZeroKitchen Codex repair loop K4F7
+on:
+  push:
+    branches: [zk-claude-codex-runner-m8v2]
+    paths:
+      - .github/workflows/zk-codex-repair-loop-k4f7.yml
+      - docs/zk-repair-fail-k4f7.json
+      - docs/zk-repair-final-k4f7.json
+permissions: {}
+env:
+  SEED_SHA: 2af8dff5a64b40d783879b0e263a0507aa188239
+  PROOF_BRANCH: zk-codex-repair-proof-k4f7
+  FIXTURE_PATH: docs/zk-codex-repair-k4f7.txt
+jobs:
+  edit:
+    if: github.run_attempt == 1 && (github.event.head_commit.message == 'Start Claude candidate K4F7' || github.event.head_commit.message == 'Record Codex FAIL and start one Claude repair K4F7')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Install pinned Claude Code
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --prefix "$RUNNER_TEMP/zk-claude" --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+      - name: Run the Claude Code stage
+        shell: bash
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{secrets.CLAUDE_CODE_OAUTH_TOKEN}}
+          TRIGGER_MESSAGE: ${{github.event.head_commit.message}}
+          DISABLE_AUTOUPDATER: "1"
+          DISABLE_NONESSENTIAL_MODEL_CALLS: "1"
+        run: |
+          set -euo pipefail
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          work="$RUNNER_TEMP/zk-loop"
+          mkdir -p "$work"
+          cd "$work"
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/zk-claude-config"
+          source="https://raw.githubusercontent.com/$GITHUB_REPOSITORY"
+          if [[ "$TRIGGER_MESSAGE" == 'Start Claude candidate K4F7' ]]; then
+            stage=FIRST
+            base="$SEED_SHA"
+            prompt='In fixture.txt use Read and Edit to replace DRAFT with READY. Preserve all numbers, spaces, and the newline. This deliberately retains a synthetic mismatch for a separate verifier. Modify only fixture.txt.'
+          else
+            stage=REPAIR
+            curl -fsS --proto '=https' --max-time 20 "$source/$GITHUB_SHA/docs/zk-repair-fail-k4f7.json" --output "$RUNNER_TEMP/codex-fail-k4f7.json"
+            jq -e '.trial == "K4F7" and .verdict == "FAIL" and .reason == "WRONG_SUM" and .observed == 8 and .expected == 9 and (.head | test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/codex-fail-k4f7.json" >/dev/null
+            base="$(jq -r .head "$RUNNER_TEMP/codex-fail-k4f7.json")"
+            observed="$(jq -r .observed "$RUNNER_TEMP/codex-fail-k4f7.json")"
+            expected="$(jq -r .expected "$RUNNER_TEMP/codex-fail-k4f7.json")"
+            prompt="Codex rejected fixture.txt because the written sum is $observed but the computed sum is $expected. Use Read and Edit to correct only the result number. Keep READY, the operands, formatting and final newline. Modify only fixture.txt."
+            echo "Started one repair from the independent Codex FAIL record."
+          fi
+          curl -fsS --proto '=https' --max-time 20 "$source/$base/$FIXTURE_PATH" --output fixture.txt
+          if [[ "$stage" == FIRST ]]; then
+            cmp fixture.txt <(printf 'K4F7 DRAFT | 7 + 2 = 8\n')
+          else
+            cmp fixture.txt <(printf 'K4F7 READY | 7 + 2 = 8\n')
+          fi
+          cp fixture.txt "$RUNNER_TEMP/k4f7-original"
+          if ! "$RUNNER_TEMP/zk-claude/bin/claude" --print "$prompt" \
+            --model haiku --permission-mode acceptEdits --output-format json --max-turns 7 \
+            --no-session-persistence --tools 'Read,Edit' --allowedTools 'Read,Edit' \
+            --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
+            > "$RUNNER_TEMP/k4f7-claude-result.json" 2> "$RUNNER_TEMP/k4f7-claude-error.txt"; then
+            echo "::error::Claude Code did not finish the scoped edit."
+            exit 1
+          fi
+          jq -e '.is_error == false and .subtype == "success"' "$RUNNER_TEMP/k4f7-claude-result.json" >/dev/null
+          if cmp --silent fixture.txt "$RUNNER_TEMP/k4f7-original"; then
+            echo "::error::Claude Code left the fixture unchanged."
+            exit 1
+          fi
+          if [[ "$stage" == FIRST ]]; then
+            cmp fixture.txt <(printf 'K4F7 READY | 7 + 2 = 8\n')
+          fi
+          [[ "$(wc -l < fixture.txt)" -eq 1 ]]
+          grep -Exq 'K4F7 READY \| 7 \+ 2 = [0-9]{1,2}' fixture.txt
+          printf '%s\n' "$stage" > stage.txt
+          printf '%s\n' "$base" > base.txt
+          echo "Claude Code saved the $stage fixture."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: zk-repair-loop-k4f7-edit
+          path: ${{runner.temp}}/zk-loop/
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    needs: edit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: zk-repair-loop-k4f7-edit
+          path: ${{runner.temp}}/zk-publish
+      - name: Commit the Claude Code stage to the isolated draft PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/zk-publish"
+          stage="$(cat stage.txt)"
+          [[ "$stage" == FIRST || "$stage" == REPAIR ]]
+          base="$(cat base.txt)"
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$PROOF_BRANCH" --jq .object.sha)" == "$base" ]]
+          endpoint="repos/$GITHUB_REPOSITORY/contents/$FIXTURE_PATH"
+          blob="$(gh api "$endpoint?ref=$base" --jq .sha)"
+          base64 -w0 fixture.txt > "$RUNNER_TEMP/k4f7-fixture-b64"
+          message="Apply Claude stage $stage K4F7 (Actions run $GITHUB_RUN_ID)"
+          jq -n --arg message "$message" --arg branch "$PROOF_BRANCH" --arg sha "$blob" --rawfile content "$RUNNER_TEMP/k4f7-fixture-b64" \
+            '{$message,$branch,$sha,$content}' |
+            gh api --method PUT "$endpoint" --input - --jq .commit.sha
+  notify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Publish final Codex repair verdict K4F7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Publish one terminal Slack reply
+        shell: bash
+        env:
+          ZK_SLACK_TEST_WEBHOOK: ${{secrets.ZK_SLACK_TEST_WEBHOOK}}
+        run: |
+          set -euo pipefail
+          [[ "$ZK_SLACK_TEST_WEBHOOK" =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]
+          curl -fsS --proto '=https' --max-time 20 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/zk-repair-final-k4f7.json" --output verdict.json
+          jq -e '(.trial == "K4F7") and (.head | test("^[0-9a-f]{40}$")) and
+            ((.verdict == "PASS" and .reason == "FAIL_REPAIRED") or
+             (.verdict == "FAIL" and .reason == "TERMINAL_FAILURE") or
+             (.verdict == "UNVERIFIED" and .reason == "EVIDENCE_UNAVAILABLE"))' verdict.json >/dev/null
+          verdict="$(jq -r .verdict verdict.json)"
+          head="$(jq -r .head verdict.json)"
+          case "$verdict" in
+            PASS) detail='합성 시험에서 Codex가 첫 후보의 7 + 2 = 8을 FAIL로 판정했고, 그 기록으로 Claude Code 재수정 1회가 자동 시작됐습니다. Codex가 다시 검사해 7 + 2 = 9를 확인했습니다.' ;;
+            FAIL) detail='한 번의 자동 재수정 시험에서 최종 조건이 충족되지 않았습니다.' ;;
+            UNVERIFIED) detail='자동 재수정 시험의 최종 검증 근거를 확인하지 못했습니다.' ;;
+          esac
+          text="$(printf '[Claude Code → Codex 자동 재수정 최종 결과] ZeroKitchen · %s\n%s\n<https://github.com/%s/commit/%s|검증 커밋>\n시험 표식: ZK-REPAIR-LOOP-FINAL-K4F7' "$verdict" "$detail" "$GITHUB_REPOSITORY" "$head")"
+          payload="$(jq -cn --arg text "$text" '{thread_ts:"1796732326.405669",$text,unfurl_links:false,unfurl_media:false}')"
+          response="$(mktemp)"
+          if ! status="$(printf 'url = "%s"\n' "$ZK_SLACK_TEST_WEBHOOK" | curl --config - --silent --proto '=https' --connect-timeout 8 --max-time 20 --request POST --output "$response" --write-out '%{http_code}' --header 'Content-Type: application/json' --data "$payload")"; then
+            echo "::error::Slack delivery uncertain. Inspect the thread first."
+            exit 1
+          fi
+          [[ "$status" == 200 && "$(cat "$response")" == ok ]]
+          echo "Slack accepted the final verdict."
