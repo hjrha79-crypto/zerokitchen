@@ -12818,6 +12818,9 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     const c = all.filter(it => norm(it.item_name).includes(w));
     if (c.length === 1) return { it: c[0] };
     return { err: c.length ? '‘' + spoken + '’에 맞는 품목이 ' + c.length + '개예요 (' + c.slice(0, 3).map(i => i.item_name).join(', ') + ') — 이름을 더 정확히 말해 주세요' : '‘' + spoken + '’ 품목을 찾지 못했어요', cands: c.map(i => i.item_id), none: !c.length }; }
+  // v21: 후보·품목 질문 중의 말이 새 계수인지. 기존 한글 수량 해석을 그대로 쓴다: 숫자가 있거나, 한글 수량이 숫자로 읽히거나(‘두 봉’),
+  //      수량이 분명하지 않거나(그 안내는 parseSay가 한다), 붙여 쓴 수량 읽기가 있으면 새 계수로 넘긴다(이전 질문은 새 말풍선으로 닫힌다).
+  const countLike = raw => { const k = korQty(String(raw || '')); return k.err !== undefined || /\d/.test(k.t) || !!gluedQty(k.t); };
   function parseSay(raw, force) { const t0 = String(raw || '').trim(); if (!t0) return { err: '' };
     const kq = korQty(t0); if (kq.err !== undefined) return { err: kq.err }; let t = kq.t, glued = null;   // v14: 한글 수량 → 숫자 (아래는 v13 그대로)
     if (!force && !kq.kor) { const g = gluedQty(t); if (g) { if (g.err !== undefined) return g; glued = g; t = g.t; } }   // v18: 붙여 쓴 한글 수량 → 확인 받을 읽기
@@ -12829,7 +12832,9 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (cls === 'UNCERTAIN') return { err: '어림한 수량은 저장하지 않아요 — 세어 본 수량을 말해 주세요' };
     const nums = (t.match(/\d+(?:\.\d+)?/g) || []).length;
     if (nums === 0) { const nm = t.replace(/[.?!~\s]+$/, '').replace(/\s*(몇\s*\S*\s*)?(남았어요?|남았음|남음|남아\s?있어요?|있어요?|있음)$/, '').replace(/(은|는|이|가|을|를)$/, '').trim(), f = nm ? findItem(nm) : { err: '' };   // v12: 품목은 알겠고 수량만 없으면 수량 하나만 묻는다
-      if (f.err === undefined) { const it = f.it; return { err: it.item_name + ' 몇 ' + (unitOf(it) || '개') + ' 남았나요?', ask: true, pend: { kind: 'qty', prefix: nm } }; } }
+      if (f.err === undefined) { const it = f.it; return { err: it.item_name + ' 몇 ' + (unitOf(it) || '개') + ' 남았나요?', ask: true, pend: { kind: 'qty', prefix: nm } }; }
+      if (f.cands && f.cands.length > 1 && f.cands.length <= 6) return { err: '‘' + nm + '’에 맞는 품목이 ' + f.cands.length + '개예요. 어느 품목인가요?', ask: true, cands: f.cands, pend: { kind: 'name', tail: null } };   // v20: 품목만 불렀고 후보가 여럿 — 고르면 그 품목의 수량만 묻는다
+      if (f.cands && f.cands.length > 6) return { err: f.err, ask: true }; }
     if (nums !== 1) return { err: '한 번에 한 품목, 숫자 하나로 말해 주세요 (예: 뽀모도로 5봉 남았어)' };
     const m = /^(.*?)\s*(\d+(?:\.\d+)?)\s*(.*)$/.exec(t), name = m[1].replace(/(은|는|이|가|을|를)$/, '').trim(), q = Number(m[2]);
     if (!Number.isFinite(q) || q < 0 || q > 1000000) return { err: '수량을 알아듣지 못했어요' };
@@ -12859,15 +12864,18 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     const pd = pendOk(), pick = Z.pickId; Z.pend = null; Z.pickId = null; let txt = raw, force = null;   // v12: 바로 앞 질문의 답 ("5봉" / "토마토 소스")은 그 질문의 빈칸만 채워 같은 해석으로 보낸다
     if (pd && pd.kind === 'conf') { const a = raw.replace(/[.?!~\s]+$/, '').replace(/\s+/g, ' ');   // v18: "맞나요?"의 답. 그 밖의 말은 확인을 끝내고 새 입력으로 읽는다
       if (CONF_YES.test(a)) return confirmPend(pd, raw); if (CONF_NO.test(a)) return cancelPend(pd, raw); }
+    else if (pd && CONF_NO.test(raw.replace(/[.?!~\s]+$/, '').replace(/\s+/g, ' '))) return cancelAsk(raw);   // v20: 품목·수량 질문 중 “취소”/“아니요” → 질문을 닫는다(저장 0)
     else if (pd) { const kr = korQty(raw).t;   // v14: "몇 봉지 남았나요?"에 "다섯 봉"으로 답해도 같은 빈칸을 채운다
-      if (pd.kind === 'qty' && kr !== undefined && /^\d/.test(kr)) txt = pd.prefix + ' ' + kr;
-      else if (pd.kind === 'name' && !/\d/.test(raw)) {
+      if (pd.kind === 'qty' && pd.id != null && kr !== undefined && /^\d/.test(kr)) { force = item(pd.id); if (!force) return refuse(raw, '품목 목록이 바뀌어 저장하지 않았어요 — 다시 말해 주세요'); txt = '품목 ' + kr; }   // v20: 고른 품목(번호)의 수량만 채운다
+      else if (pd.kind === 'qty' && kr !== undefined && /^\d/.test(kr)) txt = pd.prefix + ' ' + kr;
+      else if (pd.kind === 'name' && (pick != null || !countLike(raw))) {   // v21: 수량이 든 말(숫자·한글 수량·붙여 쓴 수량)은 후보 답이 아니라 새 계수다 — 기존 해석(korQty·gluedQty)으로 판단
         if (pd.cands) {   // v13: 후보를 물었으면 답은 그 후보 중 하나여야 한다. 후보 버튼은 이름이 아니라 품목 번호로 고른다(같은 이름 품목).
           const nm = raw.replace(/[.?!~\s]+$/, '').replace(/(은|는|이|가|을|를|요|이요)$/, '').trim(), f = pick != null ? null : findItem(nm);
           if (pick != null && pd.cands.includes(pick) && item(pick)) force = item(pick);
           else if (f && f.err === undefined && pd.cands.includes(f.it.item_id)) { if (!f.pomo) force = f.it; }
           if (!force && !(f && f.pomo && f.err === undefined && pd.cands.includes(f.it.item_id))) {
             refuse(raw, '‘' + raw + '’는 후보가 아니에요. 아래 후보 중에서 골라 주세요 — 아직 저장하지 않았어요', true, pd.cands); setPend(pd); return paint(); }
+          if (pd.tail == null) return askQty(raw, force || f.it, force ? null : nm);   // v20: 수량을 아직 못 들었다 — 고른 품목의 수량만 묻는다(보내지 않음)
           txt = (force ? '품목' : nm) + ' ' + pd.tail; }
         else txt = raw + ' ' + pd.tail; } }
     const r = parseSay(txt, force); if (r.err !== undefined) { const e = refuse(raw, r.err, r.ask, r.cands); setPend(r.pend && r.cands ? { ...r.pend, cands: r.cands } : r.pend); paint(); return e; }
@@ -12904,6 +12912,10 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (!it) return refuse(raw, '품목 목록이 바뀌어 저장하지 않았어요 — 다시 말해 주세요');
     if (!sameSnap(s, it)) return reconf(raw, s, it, pd.pomo);
     return commitSay(raw + ' · ' + s.name + ' ' + s.q + s.unit, { it, q: s.q, pomo: !!pd.pomo, want: s }); }
+  // v20: 후보를 고른 뒤 수량 질문. 질문은 품목 번호에 묶인다(같은 이름 품목에도 엉뚱한 품목에 채우지 않는다). '뽀모도로'로 고르면 기존처럼 그 말로 채운다(별칭 저장).
+  function askQty(raw, it, pomoWord) { push({ raw, refused: it.item_name + ' 몇 ' + (unitOf(it) || '개') + ' 남았나요?', ask: true, qask: it.item_id });
+    setPend(pomoWord ? { kind: 'qty', prefix: pomoWord } : { kind: 'qty', id: it.item_id, prefix: it.item_name }); return paint(); }
+  function cancelAsk(raw) { push({ raw, refused: '질문을 닫았어요 — 저장하지 않았어요. 다시 말해 주세요' }); return paint(); }
   function cancelPend(pd, raw) { push({ raw, refused: '저장하지 않았어요 — 다시 세어 말해 주세요' }); paint(); }
   async function commitSay(raw, r) {   // v13~v17 say()의 끝부분 그대로: 저장은 기존 save()(같은 요청 번호 규칙·서버 확인)
     if (r.pomo) {   // 보내기 직전 미리 확인(읽기만, 빠른 안내용). 실제 판정은 저장 요청의 alias를 서버가 쓰기와 같은 트랜잭션에서 한다
@@ -12962,7 +12974,8 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (a.st === 'ok') return b('data-zka-next', '다음 품목 세기', 'pri') + b('data-zka-order', '발주 필요 확인');
     if (a.st === 'err' && Z.row[e.id] && Z.row[e.id].state === 'failed') return a.kind === 'rej' ? '' : a.kind === 'unsure' ? b('data-zka-check', Z.trustBusy ? '확인 중…' : '요청 번호로 다시 확인', 'pri') + b(`data-zkc-retry="${e.id}"`, '다시 보내기 (같은 번호)') : b(`data-zkc-retry="${e.id}"`, '같은 수량 다시 보내기');
     if (a.st === 'ask' && e.conf && pendOk() && pendOk().entry === e && Z.pend.kind === 'conf') { return b('data-zka-conf="yes"', '맞아요 · ' + esc(e.conf.q + e.conf.unit) + ' 저장', 'pri') + b('data-zka-conf="no"', '아니요'); }   // v18 · v19: 질문에 보인 값 그대로
-    if (a.st === 'ask' && e.cands && pendOk() && pendOk().entry === e && Z.pend.kind === 'name') { const cs = e.cands.filter(item), dup = id => cs.filter(x => norm(item(x).item_name) === norm(item(id).item_name)).length > 1; return cs.map(id => b(`data-zka-pick="${id}"`, esc(item(id).item_name) + (dup(id) ? ` <small>${id}번 · ${keptOf(id)}</small>` : ''))).join(''); };
+    if (a.st === 'ask' && e.cands && pendOk() && pendOk().entry === e && Z.pend.kind === 'name') { const cs = e.cands.filter(item), dup = id => cs.filter(x => norm(item(x).item_name) === norm(item(id).item_name)).length > 1; return cs.map(id => b(`data-zka-pick="${id}"`, esc(item(id).item_name) + (dup(id) ? ` <small>${id}번 · ${keptOf(id)}</small>` : ''))).join('') + b('data-zka-cancel', '취소'); };
+    if (a.st === 'ask' && e.qask != null && pendOk() && pendOk().entry === e && Z.pend.kind === 'qty') return b('data-zka-cancel', '취소');   // v20
     return ''; }
   function bubbleHtml(e, i) { const latest = i === 0;
     if (e.info) return `<div class="zkc-say-a info" data-zkc-say="${i}">${e.raw ? `<q class="zka-me">${esc(e.raw)}</q>` : ''}<div class="zka-bot"><span class="zka-badge info">${e.info === 'order' ? '발주 조회' : '다음 계수'}</span><div class="zka-tx">${e.busy ? '기존 발주 판단을 다시 읽는 중…' : e.html}</div>${latest || e.info === 'order' ? `<div class="zka-acts">${actsHtml(e, { st: 'info' })}</div>` : ''}</div></div>`;
@@ -13016,6 +13029,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     if (q('[data-zka-order]')) { Z.menu = false; if (rollDay()) { paint(); return true; } orderAsk('오늘 발주할 게 뭐야?'); return true; }
     if (q('[data-zka-check]')) { if (!Z.trustBusy) { clearTimeout(Z.trustTimer); queue(trust); } return true; }   // 결과 모르는 요청: 다시 보내기 전에 그 요청 번호로 서버 기록부터 본다
     if ((x = q('[data-zka-conf]'))) { const pd = pendOk(); if (pd && pd.kind === 'conf' && !Z.sayBusy && !rollDay()) { Z.pend = null; if (x.dataset.zkaConf === 'yes') confirmPend(pd, '맞아요'); else cancelPend(pd, '아니요'); } else paint(); return true; }   // v18
+    if ((x = q('[data-zka-cancel]'))) { const pd = pendOk(); if (pd && (pd.kind === 'name' || pd.kind === 'qty') && !Z.sayBusy) { Z.pend = null; Z.pickId = null; cancelAsk('취소'); } else paint(); return true; }   // v20
     if ((x = q('[data-zka-pick]'))) { const it = item(Number(x.dataset.zkaPick)), b = $('#zkcSayIn'); if (it && !Z.sayBusy) { Z.pickId = it.item_id; Z.sayText = it.item_name; if (b) b.value = it.item_name; say(); } return true; }
     if ((x = q('[data-zka-drawer]'))) { Z.menu = false; Z.drawer = x.dataset.zkaDrawer && Z.drawer !== x.dataset.zkaDrawer ? x.dataset.zkaDrawer : null; paint(); return true; }
     return false; }
