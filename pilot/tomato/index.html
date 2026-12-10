@@ -12783,13 +12783,14 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     const why = [!it ? '13번 품목이 목록에 없어요' : nm(it) !== POMO.name ? '13번 등록명이 ‘' + nm(it) + '’예요' : '', same.filter(i => i.item_id !== POMO.id).map(i => '‘토마토 소스’ 이름을 ' + i.item_id + '번(' + (i.unit || '') + ')도 쓰고 있어요').join(', ')].filter(Boolean).join(' · ');
     return { err: '확인 필요 — 뽀모도로는 13번 ‘토마토 소스’로만 저장해요. ' + why + '. 저장하지 않았어요: 품목 이름을 확인하거나 숫자판으로 세어 주세요', ask: true }; }
   const UNIT_WORDS = ['봉지', '봉', '개', '팩', '병', '통', '박스', '캔', 'kg', 'g', 'L', 'ml', 'EA'];
+  const RECOUNT_UNITS = ['줄'];   // v24: 셀 때 쓰지만 등록 단위로 바꿀 검증된 규칙이 없는 말. 등록 단위가 아니면 등록 단위 수량만 다시 묻는다(같은 수로 보지 않음)
   // v14: 받아쓰기의 한글 수량("뽀모도로 다섯 봉 남았어"). 품목 이름 뒤에 떨어져 있고 단위 바로 앞에 오는 고유어 수 한 단어(1~99)만 숫자로 바꾼다.
   // 품목 이름 안의 글자는 건드리지 않는다. 숫자가 이미 있거나, 수 단어가 둘 이상이거나 붙어 있으면(한 다섯 봉 · 다섯 여섯 봉) 바꾸지 않고 확인을 받는다.
   // 그 뒤의 품목 판별·단위 검사·확인·거절은 숫자로 말했을 때와 똑같다.
   const KOR_NUM = (() => { const one = [['한', 1], ['하나', 1], ['두', 2], ['둘', 2], ['세', 3], ['셋', 3], ['네', 4], ['넷', 4], ['다섯', 5], ['여섯', 6], ['일곱', 7], ['여덟', 8], ['아홉', 9]],
     ten = [['열', 10], ['스물', 20], ['서른', 30], ['마흔', 40], ['쉰', 50], ['예순', 60], ['일흔', 70], ['여든', 80], ['아흔', 90]], m = new Map([...one, ...ten, ['스무', 20]]);
     for (const [t, a] of ten) for (const [o, b] of one) m.set(t + o, a + b); return m; })();
-  const KOR_RE = new RegExp('(^|\\s)(' + [...KOR_NUM.keys()].sort((a, b) => b.length - a.length).join('|') + ')(?=\\s*(?:' + UNIT_WORDS.join('|') + '))', 'g');
+  const KOR_RE = new RegExp('(^|\\s)(' + [...KOR_NUM.keys()].sort((a, b) => b.length - a.length).join('|') + ')(?=\\s*(?:' + UNIT_WORDS.concat(RECOUNT_UNITS).join('|') + '))', 'g');   // v24: “두 줄”도 숫자로 읽는다
   const KOR_WORD = new RegExp('(^|\\s)(' + [...KOR_NUM.keys()].join('|') + '|몇|대여섯|여남은|서너|두세|너덧|너댓)$');
   function korQty(t) { if (/\d/.test(t)) return { t };   // 숫자로 말했으면 그대로 (섞인 말은 기존 규칙이 거절)
     const hits = [...t.matchAll(KOR_RE)]; if (!hits.length) return { t };
@@ -12847,6 +12848,9 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
     const it = f.it, pomo = !!f.pomo, own = _isSauce(it.item_id) ? ['봉지', '봉'] : [String(it.unit || '').trim()].filter(Boolean);
     let rest = m[3].trim(); const u = own.find(x => rest.startsWith(x)); let heard = null;
     if (u) rest = rest.slice(u.length).trim();
+    else if (RECOUNT_UNITS.some(x => rest.startsWith(x))) { const w = RECOUNT_UNITS.find(x => rest.startsWith(x)), ru = unitOf(it) || '개';   // v24: 등록 단위가 아닌 ‘줄’ — 환산하지 않고 등록 단위 수량만 묻는다(보내지 않음)
+      if (Z.mode !== 'agent') return { err: it.item_name + '은(는) ' + ru + ' 단위로 세요 — ‘' + w + '’로는 저장하지 않았어요' };
+      return { err: it.item_name + ' 몇 ' + ru + ' 남았나요? ' + '‘' + q + w + '’' + (jong(w) ? '은' : '는') + ' ' + joRo(ru) + ' 바꾸지 않았어요 — 아직 저장하지 않았어요', ask: true, pend: { kind: 'qty', id: it.item_id, prefix: it.item_name, unit: ru } }; }
     else { const other = UNIT_WORDS.find(x => rest.startsWith(x)); if (other) {
       if (Z.mode !== 'agent') return { err: it.item_name + '은(는) ' + (own[own.length - 1] || unitOf(it)) + ' 단위로 세요 — ‘' + other + '’로는 저장하지 않았어요' };
       heard = other; rest = rest.slice(other.length).trim(); } }   // v18: 등록 단위와 다른 단위 → 환산하지 않고 "등록 단위로 이 수량이 맞나요?"를 묻는다
